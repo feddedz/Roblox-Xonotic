@@ -5,7 +5,8 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces host_cmd.c; GPLv2 or later
 --[[
 	Port of host_cmd.c @xonotic-v0.8.6. PARTIAL: MaxPlayers_f, Host_Map_f (the `map` command; it runs
 	sv_main.SV_SpawnServer, whose compiled-QuakeC hook is sv_main.vm_setup_opts), and the signon client commands
-	Host_PreSpawn_f, Host_Spawn_f, Host_Begin_f (host_cmd.CLIENTCOMMANDS). Other commands are registered as
+	Host_PreSpawn_f, Host_Spawn_f, Host_Begin_f (host_cmd.CLIENTCOMMANDS), Host_Reconnect_f and Host_Connect_f (the
+	`reconnect` / `connect` commands of the client, engine/cl_main.luau). Other commands are registered as
 	NOT YET PORTED stubs by engine/host.luau; ported ones are listed in host_cmd.PORTED (name -> function).
 ]]
 local cmd = require("./cmd")
@@ -98,9 +99,76 @@ local function Host_Map_f()
 	-- if (sv.active && cls.state == ca_disconnected) CL_EstablishConnection(...): never on a dedicated server
 end
 
+--[[
+==================
+Host_Reconnect_f
+
+This command causes the client to wait for the signon messages again.
+This is sent just before a server changes levels
+==================
+]]
+-- port: host_cmd.c Host_Reconnect_f L479-525 @xonotic-v0.8.6
+-- (the client: engine/client.luau / engine/cl_main.luau, resolved on first use; they require this module)
+local function Host_Reconnect_f()
+	local client = (require :: any)("./client")
+	local cls = client.cls
+	local temp
+	-- if not connected, reconnect to the most recent server
+	if not cls.netcon then
+		-- if we have connected to a server recently, the userinfo
+		-- will still contain its IP address, so get the address...
+		temp = require("./common").InfoString_GetValue(cls.userinfo, "*ip", 128) or ""
+		if temp ~= "" then
+			(require :: any)("./cl_main").CL_EstablishConnection(temp, -1)
+		else
+			console.Con_Printf("Reconnect to what server?  (you have not connected to a server yet)\n")
+		end
+		return
+	end
+	-- if connected, do something based on protocol
+	if cls.protocol == require("./common").PROTOCOL.QUAKEWORLD then
+		-- quakeworld can just re-login
+		notPorted("Host_Reconnect_f QuakeWorld re-login (host_cmd.c L501-513)")
+	else
+		-- netquake uses reconnect on level changes (silly)
+		if cmd.Cmd_Argc() ~= 1 then
+			console.Con_Print("reconnect : wait for signon messages again\n")
+			return
+		end
+		if cls.signon == 0 then
+			console.Con_Print("reconnect: no signon, ignoring reconnect\n")
+			return
+		end
+		cls.signon = 0 -- need new connection messages
+	end
+end
+
+--[[
+=====================
+Host_Connect_f
+
+User command to connect to server
+=====================
+]]
+-- port: host_cmd.c Host_Connect_f L534-545 @xonotic-v0.8.6
+local function Host_Connect_f()
+	if cmd.Cmd_Argc() < 2 then
+		console.Con_Print("connect <serveraddress> [<key> <value> ...]: connect to a multiplayer game\n")
+		return
+	end
+	-- clear the rcon password, to prevent vulnerability by stuffcmd-ing a connect command
+	local rcon_secure = cvar.Cvar_FindVar("rcon_secure")
+	if rcon_secure and rcon_secure.integer <= 0 then
+		cvar.Cvar_SetQuick(cvar.Cvar_FindVar("rcon_password"), "")
+	end
+	(require :: any)("./cl_main").CL_EstablishConnection(cmd.Cmd_Argv(1), 2)
+end
+
 host_cmd.PORTED = {
 	maxplayers = MaxPlayers_f,
 	map = Host_Map_f,
+	reconnect = Host_Reconnect_f,
+	connect = Host_Connect_f,
 } :: { [string]: () -> () }
 
 --[[

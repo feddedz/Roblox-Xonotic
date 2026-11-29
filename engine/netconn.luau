@@ -24,10 +24,13 @@ Copyright (C) 2003 Forest Hale
 	NOT YET PORTED (logged once when reached): the QuakeWorld branches of NetConn_SendUnreliableMessage /
 	NetConn_ReceivedMessage, rcon / srcon (RCon_Authenticate, RCon_Execute, the hmac comparators), the
 	authenticated-crypto paths, Com_HexDumpToConsole / SZ_HexDumpToConsole of developer_networking.
-	Client side, not in scope (not ported): the server list (ServerList_*, NetConn_UpdateFavorites, _ServerList_*),
-	NetConn_ConnectionEstablished, NetConn_IsLocalGame, NetConn_ClientParsePacket and its ServerList helpers,
-	NetConn_QueryQueueFrame, NetConn_ClientFrame, NetConn_QueryMasters, Net_Refresh_f, Net_Slist_f,
-	Net_SlistQW_f.
+	Client side, ported: NetConn_ConnectionEstablished, NetConn_IsLocalGame, NetConn_ClientParsePacket (challenge,
+	accept, reject, extResponse, ping / ack, the NetQuake CCREP_* replies, the connected-packet routing into
+	NetConn_ReceivedMessage -> CL_ParseServerMessage), NetConn_ClientFrame (connect retries, reading the client
+	sockets, the connection timeout), Crypto_ClientParsePacket (no d0_blind_id). Not ported (logged when reached):
+	the server list (CONFIG_MENU: ServerList_*, NetConn_UpdateFavorites, NetConn_ClientParsePacket_ServerList_*,
+	NetConn_QueryQueueFrame, NetConn_QueryMasters, Net_Refresh_f, Net_Slist_f, Net_SlistQW_f), the client rcon
+	challenge reply, the QuakeWorld connect request.
 
 	State: netconn_t is a table with the C member names (netconn.NetConn_Open makes one, zeroed as Mem_Alloc):
 	message (sizebuf_t over messagedata), sendMessage / receiveMessage (buffers of NET_MAXMESSAGE),
@@ -39,11 +42,12 @@ Copyright (C) 2003 Forest Hale
 	netconn.sv_message / netconn.cl_message: NetConn_ReceivedMessage puts a complete message there
 	(SZ_Clear + SZ_Write + MSG_BeginReading) and NetConn_ServerParsePacket then calls SV_ReadClientMessage
 	(engine/sv_user.luau, resolved on first use). cls.netcon (the client's connection; nil on a dedicated server)
-	is netconn.cls_netcon. challenges[MAX_CHALLENGES] is netconn.challenges (C element i at [i + 1]).
+	is client.cls.netcon (netconn.cls_netcon is an alias). challenges[MAX_CHALLENGES] is netconn.challenges (C element i at [i + 1]).
 	The server functions netconn.c calls (SV_ConnectClient, SV_SendServerinfo, SV_ReadClientMessage,
 	SV_DropClient) can be replaced through netconn.hooks (tests); otherwise they are engine/sv_main.luau's,
 	engine/sv_user.luau's and engine/host.luau's.
 ]]
+local client = require("./client")
 local common = require("./common")
 local console = require("./console")
 local cvar = require("./cvar")
@@ -405,9 +409,24 @@ local sv_sockets: { [number]: any } = {} -- lhnetsocket_t *sv_sockets[16]
 
 netconn.netconn_list = nil :: any -- netconn_t *netconn_list
 
--- cls (client.h client_static_t) members netconn.c reads on the server path: cls.netcon (nil on a dedicated
--- server), cls.rcon_* of the client rcon ring (empty)
-netconn.cls_netcon = nil :: any
+-- cls.netcon is client.cls.netcon (engine/client.luau); netconn.cls_netcon is kept as an alias of it (read and
+-- assigned through the module's metatable) for the code and tests written before the client existed.
+-- cls.rcon_* of the client rcon ring: the ring is not used yet (rcon is not ported), the locals below stand in.
+setmetatable(netconn :: any, {
+	__index = function(_t: any, k: string): any
+		if k == "cls_netcon" then
+			return client.cls.netcon
+		end
+		return nil
+	end,
+	__newindex = function(t: any, k: string, v: any)
+		if k == "cls_netcon" then
+			client.cls.netcon = v
+		else
+			rawset(t, k, v)
+		end
+	end,
+})
 local cls_rcon_ringpos = 0
 local cls_rcon_commands: { [number]: string } = {}
 local cls_rcon_timeout: { [number]: number } = {}
@@ -653,7 +672,7 @@ function netconn.NetConn_SendUnreliableMessage(
 				return -1
 			end
 
-			if CV("developer_networking").integer ~= 0 and conn == netconn.cls_netcon then
+			if CV("developer_networking").integer ~= 0 and conn == client.cls.netcon then
 				console.Con_Print("client sending reliable message to server:\n")
 				notPorted("SZ_HexDumpToConsole (common.c) for developer_networking")
 			end
@@ -866,7 +885,7 @@ function netconn.NetConn_OpenServerPorts(opennetports: boolean)
 	if sv_netport.integer ~= port then
 		cvar.Cvar_SetValueQuick(sv_netport, port)
 	end
-	if not cvar.cls_state_dedicated then
+	if client.cls.state ~= client.ca_dedicated then
 		netconn.NetConn_OpenServerPort(nil, LHNETADDRESSTYPE_LOOP, 1, 1)
 	end
 	if opennetports then
@@ -1039,15 +1058,15 @@ function netconn.NetConn_UpdateSockets()
 	-- TODO add logic to automatically close sockets if needed
 	lhnet.LHNET_DefaultDSCP(CV("net_tos_dscp").integer)
 
-	if not cvar.cls_state_dedicated then
+	if client.cls.state ~= client.ca_dedicated then
 		local cl_netport = CV("cl_netport")
 		if clientport2 ~= cl_netport.integer then
 			clientport2 = cl_netport.integer
-			if cmd.cls_state_connected then
+			if client.cls.state == client.ca_connected then
 				console.Con_Print('Changing "cl_port" will not take effect until you reconnect.\n')
 			end
 		end
-		if not cmd.cls_state_connected and clientport ~= clientport2 then -- (cls.state == ca_disconnected)
+		if client.cls.state == client.ca_disconnected and clientport ~= clientport2 then
 			clientport = clientport2
 			netconn.NetConn_CloseClientPorts()
 		end
@@ -1095,7 +1114,7 @@ end
 
 -- the received message into cl_message / sv_message (SZ_Clear, SZ_Write, MSG_BeginReading)
 local function deliver(conn: any, data: buffer, offset: number, length: number)
-	local m = if conn == netconn.cls_netcon then netconn.cl_message else netconn.sv_message
+	local m = if conn == client.cls.netcon then netconn.cl_message else netconn.sv_message
 	common.SZ_Clear(m)
 	SZ_WriteBuf(m, data, offset, length)
 	MSG_BeginReading(m)
@@ -1305,6 +1324,426 @@ function netconn.NetConn_ReceivedMessage(
 	return 0
 end
 local NetConn_ReceivedMessage = netconn.NetConn_ReceivedMessage
+
+--[[
+	CLIENT side (cls of engine/client.luau): NetConn_ConnectionEstablished, NetConn_IsLocalGame,
+	NetConn_ClientParsePacket, NetConn_ClientFrame. The client functions they call (CL_Disconnect,
+	CL_ParseServerMessage) are engine/cl_main.luau's / engine/cl_parse.luau's, resolved on first use.
+]]
+local climods: { [string]: any } = {}
+local function CLMOD(name: string): any
+	local m = climods[name]
+	if not m then
+		m = (require :: any)("./" .. name)
+		climods[name] = m
+	end
+	return m
+end
+local MAX_USERINFO_STRING = 1280 -- quakedef.h L146
+local clc_nop_byte = 1 -- protocol.h clc_nop
+
+-- port: crypto.c Crypto_ClientParsePacket L2087-2606 @xonotic-v0.8.6
+-- (built without d0_blind_id: if(!d0_blind_id_dll) return CRYPTO_NOMATCH; // no support)
+local function Crypto_ClientParsePacket(): (number, number)
+	return CRYPTO_NOMATCH, 0
+end
+
+-- port: netconn.c NetConn_ConnectionEstablished L1510-1568 @xonotic-v0.8.6
+local function NetConn_ConnectionEstablished(mysocket: any, peeraddress: any, initialprotocol: number)
+	local cls = client.cls
+	cls.connect_trying = false
+	-- M_Update_Return_Reason(""): menu (CONFIG_MENU)
+	-- the connection request succeeded, stop current connection and set up a new connection
+	CLMOD("cl_main").CL_Disconnect()
+	-- if we're connecting to a remote server, shut down any local server
+	if LHNETADDRESS_GetAddressType(peeraddress) ~= LHNETADDRESSTYPE_LOOP and (server.sv :: any).active then
+		notPorted("Host_ShutdownServer (host.c) in NetConn_ConnectionEstablished")
+	end
+	-- allocate a net connection to keep track of things
+	cls.netcon = NetConn_Open(mysocket, peeraddress)
+	if cls.crypto.authenticated then
+		notPorted("Crypto_FinishInstance (crypto.c authenticated connection)")
+	end
+	console.Con_Printf("Connection accepted to %s\n", cls.netcon.address)
+	CLMOD("cl_input").key_dest = 0 -- key_game
+	-- m_state = m_none: menu (CONFIG_MENU)
+	cls.demonum = -1 -- not in the demo loop now
+	cls.state = client.ca_connected
+	client.CL_StateChanged()
+	cls.signon = 0 -- need all the signon messages before playing
+	cls.protocol = initialprotocol
+	-- reset move sequence numbering on this new connection
+	cls.servermovesequence = 0
+	if cls.protocol == P.QUAKEWORLD then
+		cmd.Cmd_ForwardStringToServer("new")
+	end
+	if cls.protocol == P.QUAKE then
+		-- write a keepalive (clc_nop) as it seems to greatly improve the
+		-- chances of connecting to a netquake server
+		local msg = common.SZ_New(4)
+		common.MSG_WriteChar(msg, clc_nop_byte)
+		netconn.NetConn_SendUnreliableMessage(cls.netcon, msg, cls.protocol, 10000, 0, false)
+	end
+end
+
+-- port: netconn.c NetConn_IsLocalGame L1570-1575 @xonotic-v0.8.6
+function netconn.NetConn_IsLocalGame(): boolean
+	if client.cls.state == client.ca_connected and (server.sv :: any).active and client.cl.maxclients == 1 then
+		return true
+	end
+	return false
+end
+
+-- char cl_net_extresponse[NET_EXTRESPONSE_MAX][1400] (0-based)
+netconn.cl_net_extresponse = {} :: { [number]: string }
+netconn.cl_net_extresponse_count = 0
+netconn.cl_net_extresponse_last = 0
+for i = 0, NET_EXTRESPONSE_MAX - 1 do
+	netconn.cl_net_extresponse[i] = ""
+end
+
+-- memcpy(senddata, "\377\377\377\377", 4); dpsnprintf(senddata+4, ...); NetConn_WriteString(...)
+local function sendstring(mysocket: any, s: string, peeraddress: any)
+	NetConn_WriteString(mysocket, "\255\255\255\255" .. s, peeraddress)
+end
+
+-- port: netconn.c NetConn_ClientParsePacket L1788-2331 @xonotic-v0.8.6
+-- (CONFIG_MENU server list replies: statusResponse, infoResponse, getserversResponse, getserversExtResponse,
+-- the QuakeWorld "d\n" / "n\\" lists and CCREP_SERVER_INFO are logged NOT YET PORTED; returns the C int)
+function netconn.NetConn_ClientParsePacket(mysocket: any, data: buffer, length: number, peeraddress: any): number
+	local cls = client.cls
+	local fromserver
+	local ret, c
+	local str
+
+	-- quakeworld ingame packet
+	fromserver = cls.netcon ~= nil
+		and mysocket == cls.netcon.mysocket
+		and LHNETADDRESS_Compare(cls.netcon.peeraddress, peeraddress) == 0
+
+	-- convert the address to a string incase we need it
+	local _, addressstring2 = LHNETADDRESS_ToString(peeraddress, 128, true)
+
+	local srcbad = function(): boolean
+		return CV("net_sourceaddresscheck").integer ~= 0 and LHNETADDRESS_Compare(peeraddress, cls.connect_address) ~= 0
+	end
+
+	if
+		length >= 5
+		and buffer.readu8(data, 0) == 255
+		and buffer.readu8(data, 1) == 255
+		and buffer.readu8(data, 2) == 255
+		and buffer.readu8(data, 3) == 255
+	then
+		-- received a command string - strip off the packaging and put it
+		-- into our string buffer with NULL termination
+		length -= 4
+		length = if length < 16384 - 1 then length else 16384 - 1
+		str = buffer.readstring(data, 4, length) -- (stringbuf[length] = 0)
+		local function strz(s: string): string -- the C string (up to the first NUL)
+			return libc.cstr(s)
+		end
+
+		if CV("developer_networking").integer ~= 0 then
+			console.Con_Printf("NetConn_ClientParsePacket: %s sent us a command:\n", addressstring2)
+			notPorted("Com_HexDumpToConsole (common.c) for developer_networking")
+		end
+
+		local cret = Crypto_ClientParsePacket()
+		if cret == CRYPTO_MATCH or cret == CRYPTO_DISCARD or cret == CRYPTO_REPLACE then
+			notPorted("Crypto_ClientParsePacket reply (crypto.c)")
+			if cret == CRYPTO_DISCARD then
+				return 1
+			end
+		end
+
+		if length >= 10 and string.sub(str, 1, 10) == "challenge " and cls.rcon_trying ~= 0 then
+			notPorted("rcon challenge reply (netconn.c L1852-1902, srcon HMAC-MD4)")
+		end
+		if length >= 10 and string.sub(str, 1, 10) == "challenge " and cls.connect_trying then
+			-- darkplaces or quake3
+			console.Con_DPrintf('"%s" received, sending connect request back to %s\n', strz(str), addressstring2)
+			if srcbad() then
+				console.Con_DPrintf("challenge message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			local protocolnames = CLMOD("protocol").Protocol_Names(1400) or ""
+			-- M_Update_Return_Reason("Got challenge response"): menu
+			-- update the server IP in the userinfo (QW servers expect this, and it is used by the reconnect command)
+			cls.userinfo = common.InfoString_SetValue(cls.userinfo, MAX_USERINFO_STRING, "*ip", addressstring2)
+			-- TODO: add userinfo stuff here instead of using NQ commands?
+			sendstring(
+				mysocket,
+				libc.snprintf(
+					NET_HEADERSIZE + NET_MAXMESSAGE + CRYPTO_HEADERSIZE - 4,
+					"connect\\protocol\\darkplaces 3\\protocols\\%s%s\\challenge\\%s",
+					protocolnames,
+					cls.connect_userinfo,
+					strz(string.sub(str, 11))
+				),
+				peeraddress
+			)
+			return 1
+		end
+		if length == 6 and string.sub(str, 1, 6) == "accept" and cls.connect_trying then
+			-- darkplaces or quake3
+			if srcbad() then
+				console.Con_DPrintf("accept message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			-- M_Update_Return_Reason("Accepted"): menu
+			NetConn_ConnectionEstablished(mysocket, peeraddress, P.DARKPLACES3)
+			return 1
+		end
+		if length > 7 and string.sub(str, 1, 7) == "reject " and cls.connect_trying then
+			if srcbad() then
+				console.Con_DPrintf("reject message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			cls.connect_trying = false
+			-- rejectreason (min(length - 7, 127) characters): M_Update_Return_Reason (menu)
+			return 1
+		end
+		if
+			(length >= 15 and string.sub(str, 1, 15) == "statusResponse\n")
+			or (length >= 13 and string.sub(str, 1, 13) == "infoResponse\n")
+			or string.sub(str, 1, 19) == "getserversResponse\\"
+			or string.sub(str, 1, 21) == "getserversExtResponse"
+			or string.sub(str, 1, 2) == "d\n"
+		then
+			notPorted("NetConn_ClientParsePacket server list replies (CONFIG_MENU, netconn.c L1955-2090)")
+			return 1
+		end
+		if string.sub(str, 1, 12) == "extResponse " then
+			netconn.cl_net_extresponse_count += 1
+			if netconn.cl_net_extresponse_count > NET_EXTRESPONSE_MAX then
+				netconn.cl_net_extresponse_count = NET_EXTRESPONSE_MAX
+			end
+			netconn.cl_net_extresponse_last = (netconn.cl_net_extresponse_last + 1) % NET_EXTRESPONSE_MAX
+			netconn.cl_net_extresponse[netconn.cl_net_extresponse_last] =
+				libc.snprintf(1400, '"%s" %s', addressstring2, strz(string.sub(str, 13)))
+			return 1
+		end
+		if string.sub(str, 1, 4) == "ping" then
+			if CVopt("developer_extra", 0) ~= 0 then
+				console.Con_DPrintf("Received ping from %s, sending ack\n", addressstring2)
+			end
+			NetConn_WriteString(mysocket, "\255\255\255\255ack", peeraddress)
+			return 1
+		end
+		if string.sub(str, 1, 3) == "ack" then
+			return 1
+		end
+		-- QuakeWorld compatibility
+		local s1, s2 = string.byte(str, 1) or 0, string.byte(str, 2) or 0
+		if length > 1 and s1 == 99 and (s2 == 45 or (s2 >= 48 and s2 <= 57)) and cls.connect_trying then -- 'c'
+			if srcbad() then
+				console.Con_DPrintf("c message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			notPorted("QuakeWorld connect request (netconn.c L2111-2129)")
+			return 1
+		end
+		if length >= 1 and s1 == 106 and cls.connect_trying then -- 'j'
+			-- accept message
+			if srcbad() then
+				console.Con_DPrintf("j message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			NetConn_ConnectionEstablished(mysocket, peeraddress, P.QUAKEWORLD)
+			return 1
+		end
+		if length > 2 and string.sub(str, 1, 2) == "n\\" then
+			notPorted("QuakeWorld server status reply (CONFIG_MENU, netconn.c L2143-2191)")
+			return 1
+		end
+		if s1 == 110 then -- 'n'
+			-- qw print command, used by rcon replies too
+			if
+				CV("net_sourceaddresscheck").integer ~= 0
+				and LHNETADDRESS_Compare(peeraddress, cls.connect_address) ~= 0
+				and LHNETADDRESS_Compare(peeraddress, cls.rcon_address) ~= 0
+			then
+				console.Con_DPrintf("n message from wrong server %s\n", addressstring2)
+				return 1
+			end
+			console.Con_Printf("QW print command from server at %s:\n%s\n", addressstring2, strz(string.sub(str, 2)))
+		end
+		-- we may not have liked the packet, but it was a command packet, so
+		-- we're done processing this packet now
+		return 1
+	end
+	-- quakeworld ingame packet
+	if fromserver and cls.protocol == P.QUAKEWORLD and length >= 8 then
+		ret = NetConn_ReceivedMessage(cls.netcon, data, length, cls.protocol, CV("net_messagetimeout").value)
+		if ret == 2 then
+			ret = 0
+			CLMOD("cl_parse").CL_ParseServerMessage()
+			return ret
+		end
+	end
+	-- netquake control packets, supported for compatibility only
+	if length >= 5 and BuffBigLong(data, 0) == toint32(bor(NETFLAG_CTL, length)) and not ENCRYPTION_REQUIRED() then
+		local m = netconn.cl_message
+		common.SZ_Clear(m)
+		SZ_WriteBuf(m, data, 4, length - 4)
+		length -= 4
+		MSG_BeginReading(m)
+		c = common.MSG_ReadByte(m)
+		if c == CCREP_ACCEPT then
+			if CVopt("developer_extra", 0) ~= 0 then
+				console.Con_DPrintf("Datagram_ParseConnectionless: received CCREP_ACCEPT from %s.\n", addressstring2)
+			end
+			if cls.connect_trying then
+				if srcbad() then
+					console.Con_DPrintf("CCREP_ACCEPT message from wrong server %s\n", addressstring2)
+				else
+					local clientportaddress = LHNETADDRESS_New()
+					LHNETADDRESS_Copy(clientportaddress, peeraddress)
+					LHNETADDRESS_SetPort(clientportaddress, common.MSG_ReadLong(m))
+					-- extra ProQuake stuff
+					if length >= 6 then
+						cls.proquake_servermod = common.MSG_ReadByte(m) -- MOD_PROQUAKE
+					else
+						cls.proquake_servermod = 0
+					end
+					if length >= 7 then
+						cls.proquake_serverversion = common.MSG_ReadByte(m) -- version * 10
+					else
+						cls.proquake_serverversion = 0
+					end
+					if length >= 8 then
+						cls.proquake_serverflags = common.MSG_ReadByte(m) -- flags (mainly PQF_CHEATFREE)
+					else
+						cls.proquake_serverflags = 0
+					end
+					if cls.proquake_servermod == 1 then
+						console.Con_Printf(
+							"Connected to ProQuake %.1f server, enabling precise aim\n",
+							R(cls.proquake_serverversion / 10.0)
+						)
+					end
+					-- update the server IP in the userinfo (QW servers expect this, and it is used by the reconnect command)
+					cls.userinfo = common.InfoString_SetValue(cls.userinfo, MAX_USERINFO_STRING, "*ip", addressstring2)
+					-- M_Update_Return_Reason("Accepted"): menu
+					NetConn_ConnectionEstablished(mysocket, clientportaddress, P.QUAKE)
+				end
+			end
+		elseif c == CCREP_REJECT then
+			if CVopt("developer_extra", 0) ~= 0 then
+				console.Con_DPrintf("CCREP_REJECT message from wrong server %s\n", addressstring2)
+			elseif not srcbad() then
+				cls.connect_trying = false
+				-- M_Update_Return_Reason(MSG_ReadString(...)): menu
+			end
+		elseif c == CCREP_SERVER_INFO then
+			if CVopt("developer_extra", 0) ~= 0 then
+				console.Con_DPrintf(
+					"Datagram_ParseConnectionless: received CCREP_SERVER_INFO from %s.\n",
+					addressstring2
+				)
+			end
+			notPorted("CCREP_SERVER_INFO server list entry (CONFIG_MENU, netconn.c L2278-2297)")
+		elseif c == 0x86 then -- CCREP_RCON
+			-- RocketGuy: ProQuake rcon support
+			if
+				CV("net_sourceaddresscheck").integer ~= 0
+				and LHNETADDRESS_Compare(peeraddress, cls.rcon_address) ~= 0
+			then
+				console.Con_DPrintf("CCREP_RCON message from wrong server %s\n", addressstring2)
+			else
+				if CVopt("developer_extra", 0) ~= 0 then
+					console.Con_DPrintf("Datagram_ParseConnectionless: received CCREP_RCON from %s.\n", addressstring2)
+				end
+				console.Con_Printf("%s\n", common.MSG_ReadString(m, MAX_INPUTLINE))
+			end
+		elseif c == CCREP_PLAYER_INFO then
+			-- we got a CCREP_PLAYER_INFO??
+			--if (developer_extra.integer)
+			console.Con_Printf("Datagram_ParseConnectionless: received CCREP_PLAYER_INFO from %s.\n", addressstring2)
+		elseif c == CCREP_RULE_INFO then
+			-- we got a CCREP_RULE_INFO??
+			--if (developer_extra.integer)
+			console.Con_Printf("Datagram_ParseConnectionless: received CCREP_RULE_INFO from %s.\n", addressstring2)
+		end
+		common.SZ_Clear(m)
+		-- we may not have liked the packet, but it was a valid control
+		-- packet, so we're done processing this packet now
+		return 1
+	end
+	ret = 0
+	if fromserver and length >= NET_HEADERSIZE then
+		ret = NetConn_ReceivedMessage(cls.netcon, data, length, cls.protocol, CV("net_messagetimeout").value)
+		if ret == 2 then
+			CLMOD("cl_parse").CL_ParseServerMessage()
+		end
+	end
+	return ret
+end
+
+local clientframe_readbuffer = buffer.create(NET_HEADERSIZE + NET_MAXMESSAGE)
+local clientframe_peeraddress = LHNETADDRESS_New()
+
+-- port: netconn.c NetConn_ClientFrame L2424-2488 @xonotic-v0.8.6
+function netconn.NetConn_ClientFrame()
+	local cls = client.cls
+	local i, length
+	local peeraddress = clientframe_peeraddress
+	local readbuffer = clientframe_readbuffer
+	local realtime = prvm_edict.realtime
+	netconn.NetConn_UpdateSockets()
+	if cls.connect_trying and cls.connect_nextsendtime < realtime then
+		-- (CONFIG_MENU: M_Update_Return_Reason("Connect: Waiting 10 seconds for reply") at 0 tries left)
+		cls.connect_nextsendtime = realtime + 1
+		cls.connect_remainingtries -= 1
+		if cls.connect_remainingtries <= -10 then
+			cls.connect_trying = false
+			-- M_Update_Return_Reason("Connect: Failed"): menu
+			return
+		end
+		-- try challenge first (newer DP server or QW)
+		NetConn_WriteString(cls.connect_mysocket, "\255\255\255\255getchallenge", cls.connect_address)
+		-- then try netquake as a fallback (old server, or netquake)
+		local m = netconn.cl_message
+		common.SZ_Clear(m)
+		-- save space for the header, filled in later
+		common.MSG_WriteLong(m, 0)
+		common.MSG_WriteByte(m, CCREQ_CONNECT)
+		common.MSG_WriteString(m, "QUAKE")
+		common.MSG_WriteByte(m, NET_PROTOCOL_VERSION)
+		-- extended proquake stuff
+		common.MSG_WriteByte(m, 1) -- mod = MOD_PROQUAKE
+		-- this version matches ProQuake 3.40, the first version to support
+		-- the NAT fix, and it only supports the NAT fix for ProQuake 3.40 or
+		-- higher clients, so we pretend we are that version...
+		common.MSG_WriteByte(m, 34) -- version * 10
+		common.MSG_WriteByte(m, 0) -- flags
+		common.MSG_WriteLong(m, 0) -- password
+		-- write the packetsize now...
+		StoreBigLong(m.data, 0, bor(NETFLAG_CTL, band(m.cursize, NETFLAG_LENGTH_MASK)))
+		NetConn_Write(cls.connect_mysocket, m.data, m.cursize, cls.connect_address)
+		common.SZ_Clear(m)
+	end
+	i = 0
+	while i < cl_numsockets do
+		while cl_sockets[i + 1] do
+			length = NetConn_Read(cl_sockets[i + 1], readbuffer, NET_HEADERSIZE + NET_MAXMESSAGE, peeraddress)
+			if length <= 0 then
+				break
+			end
+			--			R_TimeReport("clientreadnetwork");
+			netconn.NetConn_ClientParsePacket(cl_sockets[i + 1], readbuffer, length, peeraddress)
+			--			R_TimeReport("clientparsepacket");
+		end
+		i += 1
+	end
+	-- NetConn_QueryQueueFrame(): the server list (CONFIG_MENU), not ported
+	if cls.netcon and realtime > cls.netcon.timeout and not (server.sv :: any).active then
+		console.Con_Print("Connection timed out\n")
+		CLMOD("cl_main").CL_Disconnect()
+		notPorted("Host_ShutdownServer (host.c) in NetConn_ClientFrame")
+	end
+end
 
 -- port: netconn.c NetConn_BuildChallengeString L2490-2503 @xonotic-v0.8.6
 local function NetConn_BuildChallengeString(bufferlength: number): string
@@ -2539,8 +2978,11 @@ function netconn.reset_state()
 	crypto_servercpu_accumulator, crypto_servercpu_lastrealtime, crypto_complain_time = 0, 0, 0
 	netconn.sv_net_extresponse_count = 0
 	netconn.sv_net_extresponse_last = 0
+	netconn.cl_net_extresponse_count = 0
+	netconn.cl_net_extresponse_last = 0
 	for k = 0, NET_EXTRESPONSE_MAX - 1 do
 		netconn.sv_net_extresponse[k] = ""
+		netconn.cl_net_extresponse[k] = ""
 	end
 end
 

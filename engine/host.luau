@@ -12,13 +12,16 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces host.c; GPLv2 or later, se
 	when run, so command/alias/cvar lookup order is the same as in DarkPlaces.
 	Each static `cvar_t` is available as host.cv.<C variable name> (e.g. host.cv.sv_gravity).
 	Also: SV_ClientPrint(f), SV_BroadcastPrint(f), Host_ClientCommands, SV_DropClient, Host_TimingReport and one
-	iteration of the Host_Main loop for a dedicated server (host.Host_Main_Frame(elapsed), see there for the parts
-	left out).
+	iteration of the Host_Main loop (host.Host_Main_Frame(elapsed), see there for the parts left out); for a
+	non-dedicated host (client.cls.state ~= ca_dedicated: the client of engine/client.luau / cl_main.luau) it also
+	takes C's listen-server wait / local-game branches and runs the client operations, host.Host_Client_Frame.
 	NOT YET PORTED: Host_Error, Host_Shutdown, Host_ShutdownServer, Memory_Init_Commands' reading of
 	/proc/meminfo (sys_memsize_* keep their registered defaults: machine-dependent in DarkPlaces too),
 	`-dedicated N` / other command-line options except -noconfig.
 ]]
 local cmd = require("./cmd")
+local client = require("./client")
+require("./cl_main") -- (registers CL_Disconnect_f as host_cmd.PORTED.disconnect)
 local collision = require("./collision")
 local cvar = require("./cvar")
 local defs = require("./_port/sv_init_defs")
@@ -54,6 +57,8 @@ function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: num
 	host.cv = {}
 	cmd.com_argv = (opts and opts.com_argv) or { "xonotic-dedicated" }
 	cmd.gamemode = "GAME_XONOTIC"
+	-- (cls is the static zeroed memory; Host_ServerOptions: cls.state = ca_dedicated)
+	client.reset()
 	cvar.cls_state_dedicated = true
 	cmd.Cmd_Init()
 	local cmdInitDone = false
@@ -403,6 +408,129 @@ host.host_dirtytime = 0
 host.cl_timer = 0
 host.sv_timer = 0
 
+-- cl_input.luau, resolved on first use (it requires this module)
+local function cl_input(): any
+	local m = lazymods.cl_input
+	if not m then
+		m = require("./cl_input")
+		lazymods.cl_input = m
+	end
+	return m
+end
+
+-- qboolean vid_activewindow (vid_shared.c L88): true until the platform says the window is not active
+host.vid_activewindow = true
+
+--[[
+	The client operations of one Host_Main iteration for a non-dedicated host (host.c L935-1056), called by
+	host.Host_Main_Frame where C runs them (`if (cls.state != ca_dedicated && (cl_timer > 0 || cls.timedemo ||
+	(vid_activewindow ? cl_maxfps : cl_maxidlefps).value < 1))`). Ported: the frame time decision, cl.oldtime /
+	cl.time, CL_Input, NetConn_ClientFrame, CL_SendMove, the reset of the mouse input.
+	NOT YET PORTED (logged once): Collision_Cache_NewFrame, CL_ReadDemoMessage (cl_demo.c), CL_UpdateWorld
+	(cl_main.c: entity lerp / relink, prediction replay), CL_Video_Frame, CL_UpdateScreen, CL_MeshEntities_Reset,
+	S_Update, CDAudio_Update; the cl_maxfps_alwayssleep Sys_Sleep (the caller's wait between calls is the sleep);
+	cls.capturevideo (no video capture).
+]]
+-- port: host.c Host_Main L667-1077 @xonotic-v0.8.6 (the client operations block, L935-1056)
+function host.Host_Client_Frame()
+	local cls = client.cls
+	local cl = client.cl
+	local clframetime
+	local cl_maxfps, cl_maxidlefps = host.cv.cl_maxfps.value, host.cv.cl_maxidlefps.value
+	if not (host.cl_timer > 0 or cls.timedemo or (if host.vid_activewindow then cl_maxfps else cl_maxidlefps) < 1) then
+		return
+	end
+	--	R_TimeReport("---");
+	notPorted("Collision_Cache_NewFrame (collision.c trace cache) in the client frame")
+	--	R_TimeReport("photoncache");
+	-- decide the simulation time
+	if cls.capturevideo.active then
+		notPorted("cls.capturevideo frame time (cap_*.c)")
+		cl.realframetime = host.cl_timer
+		clframetime = cl.realframetime
+	elseif host.vid_activewindow and cl_maxfps >= 1 and not cls.timedemo then
+		cl.realframetime = if host.cl_timer > 1.0 / cl_maxfps then host.cl_timer else 1.0 / cl_maxfps
+		clframetime = cl.realframetime
+		-- when running slow, we need to sleep to keep input responsive
+		-- (wait = bound(0, cl_maxfps_alwayssleep.value * 1000, 100000); Sys_Sleep((int)wait): the caller's wait)
+	elseif not host.vid_activewindow and cl_maxidlefps >= 1 and not cls.timedemo then
+		cl.realframetime = if host.cl_timer > 1.0 / cl_maxidlefps then host.cl_timer else 1.0 / cl_maxidlefps
+		clframetime = cl.realframetime
+	else
+		cl.realframetime = host.cl_timer
+		clframetime = cl.realframetime
+	end
+
+	-- apply slowmo scaling
+	clframetime *= cl.movevars_timescale
+	-- scale playback speed of demos by slowmo cvar
+	if cls.demoplayback then
+		clframetime *= host.cv.slowmo.value
+		-- if demo playback is paused, don't advance time at all
+		if cls.demopaused then
+			clframetime = 0
+		end
+	else
+		-- host_framerate overrides all else
+		if host.cv.host_framerate.value ~= 0 then
+			clframetime = host.cv.host_framerate.value
+		end
+
+		if
+			cl.paused
+			or (cl.islocalgame and (cl_input().key_dest ~= 0 or cl_input().key_consoleactive ~= 0 or cl.csqc_paused))
+		then
+			clframetime = 0
+		end
+	end
+
+	if cls.timedemo then
+		cl.realframetime = host.cl_timer
+		clframetime = cl.realframetime
+	end
+
+	-- deduct the frame time from the accumulator
+	host.cl_timer -= cl.realframetime
+
+	cl.oldtime = cl.time
+	cl.time += clframetime
+
+	-- update video
+	--	R_TimeReport("pre-input");
+
+	-- Collect input into cmd
+	cl_input().CL_Input()
+
+	--	R_TimeReport("input");
+
+	-- check for new packets
+	netconn.NetConn_ClientFrame()
+
+	-- read a new frame from a demo if needed
+	if cls.demoplayback then
+		notPorted("CL_ReadDemoMessage (cl_demo.c)")
+	end
+	--	R_TimeReport("clientnetwork");
+
+	-- now that packets have been read, send input to server
+	cl_input().CL_SendMove()
+	--	R_TimeReport("sendmove");
+
+	-- update client world (interpolate entities, create trails, etc)
+	notPorted("CL_UpdateWorld (cl_main.c: entity lerp / relink, prediction replay)")
+	--	R_TimeReport("lerpworld");
+
+	notPorted("CL_Video_Frame / CL_UpdateScreen / CL_MeshEntities_Reset (video, renderer)")
+	--	R_TimeReport("render");
+
+	-- update audio
+	notPorted("S_Update (snd_main.c)")
+
+	-- reset gathering of mouse input
+	cl_input().in_mouse_x = 0
+	cl_input().in_mouse_y = 0
+end
+
 local function clearperf(svs: any)
 	svs.perf_acc_realtime = 0
 	svs.perf_acc_sleeptime = 0
@@ -559,10 +687,18 @@ function host.Host_Main_Frame(elapsed: number): boolean
 	end
 
 	-- if the accumulators haven't become positive yet, wait a while
-	wait = host.sv_timer * -1000000.0 -- (cls.state == ca_dedicated)
+	local cls = client.cls
+	if cls.state == client.ca_dedicated then
+		wait = host.sv_timer * -1000000.0
+	elseif not sv.active then -- (|| svs.threaded)
+		wait = host.cl_timer * -1000000.0
+	else
+		wait = (if host.cl_timer > host.sv_timer then host.cl_timer else host.sv_timer) * -1000000.0
+	end
 
-	if wait >= 1 then -- (!cls.timedemo)
-		-- (Sys_Sleep((int)wait): the caller waits until its next call)
+	if not cls.timedemo and wait >= 1 then
+		-- (Sys_Sleep((int)wait): the caller waits until its next call; sv_checkforpacketsduringsleep's
+		-- NetConn_SleepMicroseconds + NetConn_ClientFrame of a non-dedicated host is the next call's frame)
 		return false
 	end
 
@@ -600,7 +736,11 @@ function host.Host_Main_Frame(elapsed: number): boolean
 		-- stop running server frames if the wall time reaches this value
 		if host.cv.sys_ticrate.value <= 0 then
 			advancetime = host.sv_timer
-		-- (cl.islocalgame && !sv_fixedframeratesingleplayer.integer: a dedicated server is never a local game)
+		elseif client.cl.islocalgame and host.cv.sv_fixedframeratesingleplayer.integer == 0 then
+			-- synchronize to the client frametime, but no less than 10ms and no more than 100ms
+			-- (a dedicated server is never a local game)
+			local t = host.cl_timer
+			advancetime = if t >= 0.01 then (if t < 0.1 then t else 0.1) else 0.01
 		else
 			advancetime = host.cv.sys_ticrate.value
 			-- listen servers can run multiple server frames per client frame
@@ -635,7 +775,18 @@ function host.Host_Main_Frame(elapsed: number): boolean
 		if host.cv.host_framerate.value ~= 0 then
 			sv.frametime = host.cv.host_framerate.value
 		end
-		if sv.paused then -- (|| cl.islocalgame && ...: never on a dedicated server)
+		local cl = client.cl
+		if
+			sv.paused
+			or (
+				cl.islocalgame
+				and (
+					cl_input().key_dest ~= 0 -- key_game
+					or cl_input().key_consoleactive ~= 0
+					or cl.csqc_paused
+				)
+			)
+		then
 			sv.frametime = 0
 		end
 
@@ -677,6 +828,9 @@ function host.Host_Main_Frame(elapsed: number): boolean
 	--
 	--------------------
 	-- (cls.state == ca_dedicated: none)
+	if cls.state ~= client.ca_dedicated then
+		host.Host_Client_Frame()
+	end
 
 	-- if there is some time remaining from this frame, reset the timers
 	if host.cl_timer >= 0 then

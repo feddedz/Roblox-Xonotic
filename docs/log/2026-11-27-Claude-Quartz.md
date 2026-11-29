@@ -162,3 +162,68 @@ SV_SetIdealPitch off (its synthetic server has no world to trace).
 2. Host_Name_f / Color_f / Rate_f / Playermodel_f / Playerskin_f; the setangle / per-frame reliable question.
 3. Client: cl_parse.c, cl_ents*.c readers, cl_input.c, CSQC VM (csprogs.c, clvm_cmds.c), then the renderer.
 4. C reference for sv_user.c and the send side.
+---
+
+# Part 4 — M6-RBXNET + M5-CLCORE (2026-11-28)
+
+## Goal
+Packets over Roblox remotes, and the client's connection spine.
+
+## Done
+- **platform/net** (Helper T; G-061): `lhnet.backend` on ONE UnreliableRemoteEvent
+  (ReplicatedStorage.XonoticNet), both directions. Datagram → chunks of at most 900 bytes (7-byte header:
+  magic, packet id, index, count, port), reassembled in any order, an incomplete packet dropped whole after
+  1 s (what IP fragmentation does). Server 10.0.0.1, players 10.64.0.0 + n : 40000 (n never reused; the
+  sender is always the Player the event came from). Server-side validation, per-player budgets (300 fires/s,
+  128 KiB/s), bounded receive queue (256 datagrams / 212,992 bytes, new datagram dropped when full).
+  `platform/net/roblox.luau` is the only file touching `game:`; `fake.luau` is the Lune stand-in.
+- **In Studio** (studio-nettest.project.json → nettest.rbxl, Play mode, engine from origin/main): the
+  Roblox client (tools/studio/nettest/SignonClient.luau, a scripted test client) got challenge → accept →
+  serverinfo (21,690 bytes) → in game; 163 datagrams at ~30 per second, largest packet 1,408 bytes, 0 dropped,
+  0 malformed, 0 resends. Server: boot 155 s (another place was running a play test on the same PC), frame
+  18.7 ms, 4 bots + 1 client.
+- **engine/protocol.luau client readers** (Helper U): EntityFrameQuake_ReadEntity / ISeeDeadEntities,
+  EntityState_ReadExtendBits / ReadFields, EntityState5_ReadUpdate, EntityFrame5_CL_ReadFrame. C reference
+  `tools/testgen/protocolcl_vectors.c` → tests/vectors/protocolcl.tsv (13.4 MB, equal to the Testgen artifact):
+  32,043 checks identical. NOT YET PORTED: EntityFrame_CL_ReadFrame, EntityFrame4_CL_ReadFrame (DP1-4), QW.
+- **Client spine** (Helper V): engine/client.luau (cls / cl; cl.entities[i] 0-based C index),
+  engine/cl_main.luau (cvars, CL_ClearState, CL_Disconnect, CL_EstablishConnection, CL_ExpandEntities,
+  CL_Init), engine/cl_parse.luau (the full NQ/DP svc dispatcher; sound / particle / screen calls are
+  `cl_parse.hooks.<CName>`), engine/cl_input.luau (CL_Input, CL_SendMove, CL_NewFrameReceived; input through
+  `cl_input.hooks`), netconn client side (NetConn_ClientParsePacket, NetConn_ClientFrame,
+  NetConn_ConnectionEstablished), host.Host_Client_Frame (host.c L935-1056), `connect` / `reconnect`,
+  Cmd_ForwardToServer.
+- **tests/integration/cl_signon.test.luau:** `connect local:1` → challenge, accept, serverinfo parsed by
+  CL_ParseServerMessage (maxclients, world model, every model / sound precache name equal the server's),
+  signon 1 and 2 answered by CL_SignonReply, cl.time follows svc_time.
+
+## Problems / dead ends
+- **A Xonotic server cannot be followed without the CSQC VM** (as in C, where it is a Host_Error): the reply
+  to "spawn" carries svc_temp_entity with QC types before svc_signonnum 3, and every in-game datagram has
+  svc_csqcentities before svc_entities. The parse of such a message ends there (logged NOT YET PORTED:
+  CSQC_Parse_TempEntity / CSQC_ReadEntities), so signon 3 / 4 are not reached; the test stands in for signon
+  3 (marked KNOWN GAP) and `CLSIGNON_STRICT=1` turns signon 4 into a hard check for when CSQC lands.
+- `client.renderer_available = false` keeps cvar.cls_state_dedicated true on a non-dedicated host (the model
+  loaders' renderer branches need R_SkinFrame_*): the client still loads models the server way.
+- Q3BSP world models have no `Draw` set (model_brush gap; CL_BeginDownloads takes the download loop instead).
+- Client-side NOT YET PORTED list of the run: see the goal test's output (S_*, SCR_*, CL_UpdateWorld,
+  CL_VM_Init, IN_Move, V_StopPitchDrift, Curl_*, R_Modules_NewMap, ...).
+
+## Files changed
+platform/net/{init,roblox,fake}.luau, tools/studio/nettest/**, studio-nettest.project.json,
+engine/{client,cl_main,cl_parse,cl_input}.luau (new), engine/{protocol,netconn,host,host_cmd,cmd}.luau,
+tools/testgen/protocolcl_vectors.{c,sh}, .github/workflows/testgen.yml, tests/vectors/protocolcl.tsv,
+tests/unit/{platform_net,protocolcl_ref,cl_parse,cl_input}.test.luau,
+tests/integration/{platform_net_signon,cl_signon}.test.luau.
+
+## Tests run and results
+Full suite with BOTMATCH_FRAMES=600: all files pass (see PR). protocolcl_ref 32,043 checks, platform_net 90,
+platform_net_signon 24, cl_parse 115, cl_input 43, cl_signon 21. Lint clean, check_port_lines 0 wrong.
+
+## Next step
+1. **M5-CSQC:** csprogs.c + clvm_cmds.c (the client QuakeC VM: CL_VM_Init, CSQC_ReadEntities,
+   CSQC_Parse_TempEntity, CL_VM_UpdateView, input events), compiled csprogs (game/generated/csprogs is empty
+   locally: `python tools/qcaot/compile.py work/vfs-high/csprogs.dat game/generated/csprogs`).
+2. Host_Name_f / Color_f / Rate_f / Playermodel_f / Playerskin_f (server side of the userinfo commands).
+3. The ported client through platform/net in Studio (replaces the scripted test client), then the renderer.
+4. Boot time in Roblox (95-155 s) and memory; C reference for sv_user.c, the send side, cl_parse / cl_input.

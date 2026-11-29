@@ -1,0 +1,70 @@
+{
+	"name": "XonoticNetTest",
+	"globIgnorePaths": ["tools/studio/nettest/boot/**"],
+	"tree": {
+		"$className": "DataModel",
+		"Workspace": {
+			"$className": "Workspace"
+		},
+		"ReplicatedStorage": {
+			"Xonotic": {
+				"$className": "Folder",
+				"engine": {
+					"$path": "engine"
+				},
+				"platform": {
+					"$className": "Folder",
+					"render": {
+						"$path": "platform/render"
+					},
+					"net": {
+						"$path": "platform/net"
+					}
+				}
+			},
+			"BotMatch": {
+				"$path": "tools/studio/botmatch"
+			},
+			"NetTest": {
+				"$path": "tools/studio/nettest"
+			}
+		},
+		"ServerStorage": {
+			"XonoticGame": {
+				"$className": "Folder",
+				"progs": {
+					"$path": "game/generated/progs"
+				},
+				"vfs": {
+					"$path": "game/generated/vfs"
+				}
+			}
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService",
+			"NetTestServer": {
+				"$path": "tools/studio/nettest/boot/NetTestServer.server.luau"
+			}
+		},
+		"StarterPlayer": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": {
+				"$className": "StarterPlayerScripts",
+				"NetTestClient": {
+					"$path": "tools/studio/nettest/boot/NetTestClient.client.luau"
+				}
+			}
+		},
+		"Players": {
+			"$className": "Players",
+			"$properties": {
+				"CharacterAutoLoads": false
+			}
+		},
+		"Lighting": {
+			"$properties": {
+				"Technology": "Future"
+			}
+		}
+	}
+}
