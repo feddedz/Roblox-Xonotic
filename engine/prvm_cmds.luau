@@ -3242,7 +3242,7 @@ local function vec3at(b: buffer, i: number): { number }
 	return { readf32(b, 12 * i), readf32(b, 12 * i + 4), readf32(b, 12 * i + 8) }
 end
 
-local lazy_sv_main: any, lazy_svvm_cmds: any = nil, nil
+local lazy_sv_main: any, lazy_svvm_cmds: any, lazy_clvm_cmds: any = nil, nil, nil
 
 -- port: prvm_cmds.c getmodel L6832-6840 @xonotic-v0.8.6
 local function getmodel(prog: any, ed: number): any
@@ -3252,8 +3252,10 @@ local function getmodel(prog: any, ed: number): any
 		end
 		return lazy_sv_main.SV_GetModelFromEdict(ed)
 	elseif prog == cvar.prvm_prog_list[1] then -- CLVM_prog
-		NOT_YET_PORTED("CL_GetModelFromEdict (cl_main.c) in prvm_cmds.c getmodel")
-		return nil
+		if not lazy_clvm_cmds then
+			lazy_clvm_cmds = require("./clvm_cmds") -- clvm_cmds requires this module
+		end
+		return lazy_clvm_cmds.CL_GetModelFromEdict(prog, ed)
 	else
 		return nil
 	end
@@ -3327,8 +3329,10 @@ local function getmatrix(prog: any, ed: number, out: any)
 		end
 		lazy_svvm_cmds.SV_GetEntityMatrix(prog, ed, out, false)
 	elseif prog == cvar.prvm_prog_list[1] then -- CLVM_prog
-		NOT_YET_PORTED("CL_GetEntityMatrix (csprogs.c) in prvm_cmds.c getmatrix")
-		matrixlib.Matrix4x4_CreateIdentity(out) -- (port support: the C would fill it from the client entity)
+		if not lazy_clvm_cmds then
+			lazy_clvm_cmds = require("./clvm_cmds") -- clvm_cmds requires this module
+		end
+		lazy_clvm_cmds.CL_GetEntityMatrix(prog, ed, out, false)
 	else
 		matrixlib.Matrix4x4_CreateIdentity(out) -- *out = identitymatrix
 	end
@@ -3414,6 +3418,62 @@ local function Matrix4x4_Transform3x3(in_: any, v: { number }, out: { number })
 	out[1] = R(R(R(v1 * m[1][1]) + R(v2 * m[1][2])) + R(v3 * m[1][3]))
 	out[2] = R(R(R(v1 * m[2][1]) + R(v2 * m[2][2])) + R(v3 * m[2][3]))
 	out[3] = R(R(R(v1 * m[3][1]) + R(v2 * m[3][2])) + R(v3 * m[3][3]))
+end
+prvm_cmds.Matrix4x4_Invert_Full = Matrix4x4_Invert_Full
+
+-- the matrixlib.c helpers of the client builtins (engine/clvm_cmds.luau), here for the reason given above
+-- port: matrixlib.c Matrix4x4_Interpolate L477-483 @xonotic-v0.8.6 (frac is a double)
+function prvm_cmds.Matrix4x4_Interpolate(out: any, in1: any, in2: any, frac: number)
+	local o, a, b = out.m, in1.m, in2.m
+	for i = 1, 4 do
+		for j = 1, 4 do
+			o[i][j] = R(a[i][j] + frac * R(b[i][j] - a[i][j]))
+		end
+	end
+end
+
+-- port: matrixlib.c Matrix4x4_FromVectors L972-1009 @xonotic-v0.8.6 (#else branch)
+function prvm_cmds.Matrix4x4_FromVectors(out: any, vx: { number }, vy: { number }, vz: { number }, t: { number })
+	local o = out.m
+	o[1][1], o[1][2], o[1][3], o[1][4] = vx[1], vy[1], vz[1], t[1]
+	o[2][1], o[2][2], o[2][3], o[2][4] = vx[2], vy[2], vz[2], t[2]
+	o[3][1], o[3][2], o[3][3], o[3][4] = vx[3], vy[3], vz[3], t[3]
+	o[4][1], o[4][2], o[4][3], o[4][4] = 0.0, 0.0, 0.0, 1.0
+end
+
+-- port: matrixlib.c Matrix4x4_ConcatScale L1777-1783 @xonotic-v0.8.6 (Matrix4x4_CreateScale(&temp, x) is
+-- Matrix4x4_CreateScale3(&temp, x, x, x))
+function prvm_cmds.Matrix4x4_ConcatScale(out: any, x: number)
+	local base, temp = matrixlib.new(), matrixlib.new()
+	matrixlib.Matrix4x4_Copy(base, out)
+	matrixlib.Matrix4x4_CreateScale3(temp, x, x, x)
+	matrixlib.Matrix4x4_Concat(out, base, temp)
+end
+
+-- port: matrixlib.c Matrix4x4_OriginFromMatrix L1794-1805 @xonotic-v0.8.6 (#else branch)
+function prvm_cmds.Matrix4x4_OriginFromMatrix(in_: any, out: { number })
+	out[1] = in_.m[1][4]
+	out[2] = in_.m[2][4]
+	out[3] = in_.m[3][4]
+end
+
+-- port: matrixlib.c Matrix4x4_ScaleFromMatrix L1807-1811 @xonotic-v0.8.6 (float products and sums, double sqrt)
+function prvm_cmds.Matrix4x4_ScaleFromMatrix(in_: any): number
+	local r = in_.m[1]
+	return math.sqrt(R(R(R(r[1] * r[1]) + R(r[2] * r[2])) + R(r[3] * r[3])))
+end
+
+-- port: matrixlib.c Matrix4x4_Scale L1839-1859 @xonotic-v0.8.6 (#else branch; the scales are doubles)
+function prvm_cmds.Matrix4x4_Scale(out: any, rotatescale: number, originscale: number)
+	local o = out.m
+	for i = 1, 3 do
+		o[i][1] = R(o[i][1] * rotatescale)
+		o[i][2] = R(o[i][2] * rotatescale)
+		o[i][3] = R(o[i][3] * rotatescale)
+	end
+	o[1][4] = R(o[1][4] * originscale)
+	o[2][4] = R(o[2][4] * originscale)
+	o[3][4] = R(o[3][4] * originscale)
 end
 
 -- port: prvm_cmds.c applytransform_forward L6937-6942 @xonotic-v0.8.6
@@ -3955,6 +4015,1409 @@ function prvm_cmds.VM_uri_get(prog: any)
 		SET_G_INT(prog, OFS_RETURN, 0)
 	end
 end
+
+--[[
+	The shared builtins of the client table (vm_cl_builtins, engine/clvm_cmds.luau) whose work is done by a
+	subsystem that is not ported (screen, sound, 2D drawing, fonts, keys, ODE): the arguments are read, checked and
+	converted as in C, the return value is set as in C, and the subsystem call goes to prvm_cmds.hooks.<C function
+	name>(parsed values) (nil = log `NOT YET PORTED: <name>` once; the value given in the comment at the call is
+	used, the one C gets when the asset is missing / the subsystem has nothing):
+	  SCR_CenterPrint(text); S_PrecacheSound(name, complain, levelsound) -> sfx|nil;
+	  S_GetEntChannelPosition(entnum, entchannel) -> number; S_SoundLength(name) -> number;
+	  Draw_CachePic_Flags(name, flags) -> cachepic { width, height, notexture: boolean? } | nil (nil or
+	    notexture = the pic's tex is r_texture_notexture); Draw_FreePic(name);
+	  DrawQ_String_Scale(x, y, text, maxlen, w, h, sx, sy, r, g, b, alpha, flags, ignorecolorcodes, fontindex);
+	  DrawQ_TextWidth_UntilWidth_TrackColors_Scale(text, maxlen, w, h, sx, sy, ignorecolorcodes, fontindex,
+	    maxwidth) -> number; DrawQ_Pic(x, y, picname, w, h, r, g, b, alpha, flags); DrawQ_RotPic(x, y, picname,
+	    w, h, org_x, org_y, angle, r, g, b, alpha, flags); DrawQ_SuperPic(x, y, picname, w, h, s1, t1, r1, g1, b1,
+	    a1, s2, t2, ..., s4, t4, r4, g4, b4, a4, flags); DrawQ_Fill(x, y, w, h, r, g, b, alpha, flags);
+	    DrawQ_SetClipArea(x, y, w, h); DrawQ_ResetClipArea(); DrawQ_Line(width, x1, y1, x2, y2, r, g, b, alpha,
+	    flags); (the picname stands for Draw_CachePic_Flags(picname, CACHEPICFLAG_NOTPERSISTENT));
+	  FindFont(title, allocate) -> fontindex|nil; LoadFont(override, mainfont, fontindex, scale, voffset);
+	  Key_KeynumToString(keynum) -> string; Key_FindKeysForCommand(cmd, numkeys, bindmap) -> { keys };
+	  Key_StringToKeynum(name) -> number; Key_GetBind(key, bindmap) -> string|nil; Key_SetBinding(key, bindmap,
+	    binding) -> boolean; Key_GetBindMap() -> (fg, bg); Key_SetBindMap(fg, bg) -> boolean;
+	  VM_physics_ApplyCmd(ed, { type, v1, v2 }) (world.c ODE); PRVM_ExplicitCoverageEvent(prog, xfunction,
+	    xstatement).
+	The font table of gl_draw.c (dp_fonts) is prvm_cmds.dp_fonts: { maxsize, f = { [i] = { title, req_face,
+	fallbacks, fallback_faces, req_sizes } } } (0-based, MAX_FONTS = 16 at GL_Draw_Init; maxsize 0 until the
+	renderer sets it up: FONT_DEFAULT is font index 0); gl_draw.c's DrawQ_Color is prvm_cmds.DrawQ_Color (the
+	renderer's DrawQ_String_Scale updates it). cl_video.c's cl_videoplaying is prvm_cmds.cl_videoplaying.
+]]
+prvm_cmds.hooks = {} :: { [string]: any }
+local notported_hook: { [string]: boolean } = {}
+-- (true, results...) when the hook is set; false (and the log line) when it is not
+local function hook(name: string, ...: any): (boolean, ...any)
+	local f = prvm_cmds.hooks[name]
+	if f then
+		return true, f(...)
+	end
+	if not notported_hook[name] then
+		notported_hook[name] = true
+		print("NOT YET PORTED: " .. name)
+	end
+	return false
+end
+prvm_cmds.dp_fonts = { maxsize = 0, f = {} } :: any
+prvm_cmds.DrawQ_Color = { 1, 1, 1, 1 }
+prvm_cmds.cl_videoplaying = false
+local DRAWFLAG_NORMAL, DRAWFLAG_NUMFLAGS = 0, 5 -- draw.h L92-97
+local CACHEPICFLAG_NOTPERSISTENT, CACHEPICFLAG_MIPMAP = 1, 32 -- draw.h L55-61
+local MAX_BINDMAPS = 8 -- quakedef.h L186
+local MAX_FONT_SIZES, MAX_FONT_FALLBACKS = 16, 3 -- draw.h L112-113
+local MAX_QPATH = 128
+
+--[[
+=================
+VM_centerprint
+
+single print to the screen
+
+centerprint(value)
+=================
+]]
+-- port: prvm_cmds.c VM_centerprint L447-454 @xonotic-v0.8.6
+function prvm_cmds.VM_centerprint(prog: any)
+	local s
+	SAFEPARMCOUNTRANGE(prog, 1, 8, "VM_centerprint")
+	s = prvm_cmds.VM_VarString(prog, 0, VM_STRINGTEMP_LENGTH)
+	hook("SCR_CenterPrint", s)
+end
+
+--[[
+=========
+VM_precache_sound
+
+string	precache_sound (string sample)
+=========
+]]
+-- port: prvm_cmds.c VM_precache_sound L1287-1302 @xonotic-v0.8.6
+-- (snd_initialized is registered by S_Init (snd_main.c), not ported: an unregistered cvar_t has integer 0, so the
+-- S_PrecacheSound branch only runs once sound is ported and registers it)
+function prvm_cmds.VM_precache_sound(prog: any)
+	local s
+	SAFEPARMCOUNT(prog, 1, "VM_precache_sound")
+	s = libc.cstr(G_STRING(prog, OFS_PARM0))
+	SET_G_INT(prog, OFS_RETURN, buffer.readi32(prog.globals, OFS_PARM0 * 4))
+	--VM_CheckEmptyString(prog, s);
+	if cvar_integer_unregistered0("snd_initialized") ~= 0 then
+		local _, sfx = hook("S_PrecacheSound", s, true, true)
+		if not sfx then
+			prvm_cmds.VM_Warning(prog, "VM_precache_sound: Failed to load %s for %s\n", s, prog.name)
+			return
+		end
+	end
+end
+
+local MAX_EDICTS_SND = 32768 -- quakedef.h MAX_EDICTS (the CSQC sound entity numbers start there)
+-- port: prvm_cmds.c VM_getsoundtime L2929-2949 @xonotic-v0.8.6
+function prvm_cmds.VM_getsoundtime(prog: any)
+	local entnum, entchannel
+	SAFEPARMCOUNT(prog, 2, "VM_getsoundtime")
+
+	if prog == cvar.prvm_prog_list[0] then -- SVVM_prog
+		entnum = buffer.readi32(prog.globals, OFS_PARM0 * 4)
+	elseif prog == cvar.prvm_prog_list[1] then -- CLVM_prog
+		entnum = MAX_EDICTS_SND + buffer.readi32(prog.globals, OFS_PARM0 * 4)
+	else
+		prvm_cmds.VM_Warning(prog, "VM_getsoundtime: %s: not supported on this progs\n", prog.name)
+		SET_G_FLOAT(prog, OFS_RETURN, -1)
+		return
+	end
+	entchannel = libc.toint(G_FLOAT(prog, OFS_PARM0 + 3))
+	entchannel = entchannel -- CHAN_USER2ENGINE(entchannel)
+	if not (entchannel >= -128 and entchannel <= 127) then -- !IS_CHAN(entchannel)
+		prvm_cmds.VM_Warning(prog, "VM_getsoundtime: %s: bad channel %i\n", prog.name, entchannel)
+	end
+	-- (no sound system: no channel plays this entity / channel, S_GetEntChannelPosition returns -1)
+	local ok, pos = hook("S_GetEntChannelPosition", entnum, entchannel)
+	SET_G_FLOAT(prog, OFS_RETURN, if ok then pos else -1)
+end
+
+--[[
+=========
+VM_GetSoundLen
+
+string	soundlength (string sample)
+=========
+]]
+-- port: prvm_cmds.c VM_soundlength L2958-2966 @xonotic-v0.8.6
+function prvm_cmds.VM_soundlength(prog: any)
+	local s
+	SAFEPARMCOUNT(prog, 1, "VM_soundlength")
+	s = libc.cstr(G_STRING(prog, OFS_PARM0))
+	-- (S_SoundLength returns -1 while snd_initialized is 0)
+	local ok, len = hook("S_SoundLength", s)
+	SET_G_FLOAT(prog, OFS_RETURN, if ok then len else -1)
+end
+
+--=============================================================================
+-- Draw builtins (client & menu)
+
+--[[
+=========
+VM_iscachedpic
+
+float	iscachedpic(string pic)
+=========
+]]
+-- port: prvm_cmds.c VM_iscachedpic L3254-3260 @xonotic-v0.8.6
+function prvm_cmds.VM_iscachedpic(prog: any)
+	SAFEPARMCOUNT(prog, 1, "VM_iscachedpic")
+	-- drawq hasnt such a function, thus always return true
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+end
+
+-- Draw_CachePic_Flags(name, flags)->tex == r_texture_notexture (the hook returns the cachepic, see above;
+-- without the renderer every pic is the notexture)
+local function cachepic_notexture(name: string, flags: number): boolean
+	local ok, pic = hook("Draw_CachePic_Flags", name, flags)
+	return not ok or pic == nil or pic.notexture == true
+end
+
+--[[
+=========
+VM_precache_pic
+
+string	precache_pic(string pic)
+=========
+]]
+local PRECACHE_PIC_NOTPERSISTENT, PRECACHE_PIC_MIPMAP = 2, 8
+-- port: prvm_cmds.c VM_precache_pic L3273-3298 @xonotic-v0.8.6
+function prvm_cmds.VM_precache_pic(prog: any)
+	local s
+	local flags = 0
+
+	SAFEPARMCOUNTRANGE(prog, 1, 2, "VM_precache_pic")
+
+	s = G_STRING(prog, OFS_PARM0)
+	SET_G_INT(prog, OFS_RETURN, buffer.readi32(prog.globals, OFS_PARM0 * 4))
+	prvm_cmds.VM_CheckEmptyString(prog, s)
+	s = libc.cstr(s)
+
+	if prog.argc >= 2 then
+		local f = libc.toint(G_FLOAT(prog, OFS_PARM0 + 3))
+		if bit32.band(f, PRECACHE_PIC_NOTPERSISTENT) ~= 0 then
+			flags = bit32.bor(flags, CACHEPICFLAG_NOTPERSISTENT)
+		end
+		--if(f & PRECACHE_PIC_NOCLAMP)
+		--	flags |= CACHEPICFLAG_NOCLAMP;
+		if bit32.band(f, PRECACHE_PIC_MIPMAP) ~= 0 then
+			flags = bit32.bor(flags, CACHEPICFLAG_MIPMAP)
+		end
+	end
+
+	-- AK Draw_CachePic is supposed to always return a valid pointer
+	if cachepic_notexture(s, flags) then
+		SET_G_INT(prog, OFS_RETURN, 0) -- OFS_NULL
+	end
+end
+
+--[[
+=========
+VM_freepic
+
+freepic(string s)
+=========
+]]
+-- port: prvm_cmds.c VM_freepic L3307-3317 @xonotic-v0.8.6
+function prvm_cmds.VM_freepic(prog: any)
+	local s
+
+	SAFEPARMCOUNT(prog, 1, "VM_freepic")
+
+	s = G_STRING(prog, OFS_PARM0)
+	prvm_cmds.VM_CheckEmptyString(prog, s)
+
+	hook("Draw_FreePic", libc.cstr(s))
+end
+
+-- port: prvm_cmds.c getdrawfontscale L3319-3329 @xonotic-v0.8.6 (returns sx, sy)
+local function getdrawfontscale(prog: any): (number, number)
+	local sx, sy = 1, 1
+	local o = GlobalOfs(prog, "drawfontscale")
+	local v = if o >= 0 then G_VECTOR(prog, o) else { 0, 0, 0 }
+	if R(R(R(v[1] * v[1]) + R(v[2] * v[2])) + R(v[3] * v[3])) > 0 then
+		sx = v[1]
+		sy = v[2]
+	end
+	return sx, sy
+end
+
+-- port: prvm_cmds.c getdrawfont L3331-3337 @xonotic-v0.8.6 (returns the font index; FONT_DEFAULT is 0)
+local function getdrawfont(prog: any): number
+	local o = GlobalOfs(prog, "drawfont")
+	local f = libc.toint(if o >= 0 then G_FLOAT(prog, o) else 0)
+	if f < 0 or f >= prvm_cmds.dp_fonts.maxsize then
+		return 0 -- FONT_DEFAULT
+	end
+	return f
+end
+
+-- the z value warning texts of the draw builtins (pos[2] / scale[2] tested as floats != 0)
+local function zwarning(a: number, b: number, an: string, bn: string): (string, string)
+	return if a ~= 0 and b ~= 0 then "s" else " ",
+		if a ~= 0 and b ~= 0 then an .. " and " .. bn elseif a ~= 0 then an else bn
+end
+
+--[[
+=========
+VM_drawcharacter
+
+float	drawcharacter(vector position, float character, vector scale, vector rgb, float alpha, float flag)
+=========
+]]
+-- port: prvm_cmds.c VM_drawcharacter L3346-3387 @xonotic-v0.8.6
+function prvm_cmds.VM_drawcharacter(prog: any)
+	local pos, scale, rgb
+	local character
+	local flag
+	local sx, sy
+	SAFEPARMCOUNT(prog, 6, "VM_drawcharacter")
+
+	-- (char) of the float: the low byte of the int conversion, signed
+	character = bit32.band(libc.toint(G_FLOAT(prog, OFS_PARM0 + 3)), 255)
+	if character >= 128 then
+		character -= 256
+	end
+	if character == 0 then
+		SET_G_FLOAT(prog, OFS_RETURN, -1)
+		prvm_cmds.VM_Warning(prog, "VM_drawcharacter: %s passed null character !\n", prog.name)
+		return
+	end
+
+	pos = G_VECTOR(prog, OFS_PARM0)
+	scale = G_VECTOR(prog, OFS_PARM0 + 6)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 9)
+	flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 15))
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawcharacter: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if pos[3] ~= 0 or scale[3] ~= 0 then
+		-- engine quirk kept: the %c is the character 's' or a NUL; the NUL ends the printed text there
+		if pos[3] ~= 0 and scale[3] ~= 0 then
+			prvm_cmds.VM_Warning(prog, "VM_drawcharacter: z values from pos and scale discarded\n")
+		else
+			prvm_cmds.VM_Warning(prog, "VM_drawcharacter: z value")
+		end
+	end
+
+	if scale[1] == 0 or scale[2] == 0 then
+		SET_G_FLOAT(prog, OFS_RETURN, -3)
+		prvm_cmds.VM_Warning(
+			prog,
+			"VM_drawcharacter: scale %s is null !\n",
+			if scale[1] == 0 then (if scale[2] == 0 then "x and y" else "x") else "y"
+		)
+		return
+	end
+
+	sx, sy = getdrawfontscale(prog)
+	local ch = string.char(bit32.band(character, 255))
+	hook(
+		"DrawQ_String_Scale",
+		pos[1],
+		pos[2],
+		ch,
+		1,
+		scale[1],
+		scale[2],
+		sx,
+		sy,
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		G_FLOAT(prog, OFS_PARM0 + 12),
+		flag,
+		true,
+		getdrawfont(prog)
+	)
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+--[[
+=========
+VM_drawstring
+
+float	drawstring(vector position, string text, vector scale, vector rgb, float alpha[, float flag])
+=========
+]]
+-- port: prvm_cmds.c VM_drawstring L3396-3432 @xonotic-v0.8.6
+function prvm_cmds.VM_drawstring(prog: any)
+	local pos, scale, rgb
+	local s
+	local flag = 0
+	local sx, sy
+	SAFEPARMCOUNTRANGE(prog, 5, 6, "VM_drawstring")
+
+	s = libc.cstr(G_STRING(prog, OFS_PARM0 + 3))
+	pos = G_VECTOR(prog, OFS_PARM0)
+	scale = G_VECTOR(prog, OFS_PARM0 + 6)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 9)
+	if prog.argc >= 6 then
+		flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 15))
+	end
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawstring: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if scale[1] == 0 or scale[2] == 0 then
+		SET_G_FLOAT(prog, OFS_RETURN, -3)
+		prvm_cmds.VM_Warning(
+			prog,
+			"VM_drawstring: scale %s is null !\n",
+			if scale[1] == 0 then (if scale[2] == 0 then "x and y" else "x") else "y"
+		)
+		return
+	end
+
+	if pos[3] ~= 0 or scale[3] ~= 0 then
+		local a, b = zwarning(pos[3], scale[3], "pos", "scale")
+		prvm_cmds.VM_Warning(prog, "VM_drawstring: z value%s from %s discarded\n", a, b)
+	end
+
+	sx, sy = getdrawfontscale(prog)
+	hook(
+		"DrawQ_String_Scale",
+		pos[1],
+		pos[2],
+		s,
+		0,
+		scale[1],
+		scale[2],
+		sx,
+		sy,
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		G_FLOAT(prog, OFS_PARM0 + 12),
+		flag,
+		true,
+		getdrawfont(prog)
+	)
+	--Font_DrawString(pos[0], pos[1], string, 0, scale[0], scale[1], rgb[0], rgb[1], rgb[2], PRVM_G_FLOAT(OFS_PARM4), flag, NULL, true);
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+--[[
+=========
+VM_drawcolorcodedstring
+
+float	drawcolorcodedstring(vector position, string text, vector scale, float alpha, float flag)
+/
+float	drawcolorcodedstring(vector position, string text, vector scale, vector rgb, float alpha, float flag)
+=========
+]]
+-- port: prvm_cmds.c VM_drawcolorcodedstring L3443-3497 @xonotic-v0.8.6
+function prvm_cmds.VM_drawcolorcodedstring(prog: any)
+	local pos, scale
+	local s
+	local flag
+	local rgb = { 0, 0, 0 }
+	local sx, sy, alpha
+
+	SAFEPARMCOUNTRANGE(prog, 5, 6, "VM_drawcolorcodedstring")
+
+	if prog.argc == 6 then -- full 6 parms, like normal drawstring
+		pos = G_VECTOR(prog, OFS_PARM0)
+		s = libc.cstr(G_STRING(prog, OFS_PARM0 + 3))
+		scale = G_VECTOR(prog, OFS_PARM0 + 6)
+		rgb = G_VECTOR(prog, OFS_PARM0 + 9)
+		alpha = G_FLOAT(prog, OFS_PARM0 + 12)
+		flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 15))
+	else
+		pos = G_VECTOR(prog, OFS_PARM0)
+		s = libc.cstr(G_STRING(prog, OFS_PARM0 + 3))
+		scale = G_VECTOR(prog, OFS_PARM0 + 6)
+		rgb[1] = 1.0
+		rgb[2] = 1.0
+		rgb[3] = 1.0
+		alpha = G_FLOAT(prog, OFS_PARM0 + 9)
+		flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 12))
+	end
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawcolorcodedstring: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if scale[1] == 0 or scale[2] == 0 then
+		SET_G_FLOAT(prog, OFS_RETURN, -3)
+		prvm_cmds.VM_Warning(
+			prog,
+			"VM_drawcolorcodedstring: scale %s is null !\n",
+			if scale[1] == 0 then (if scale[2] == 0 then "x and y" else "x") else "y"
+		)
+		return
+	end
+
+	if pos[3] ~= 0 or scale[3] ~= 0 then
+		local a, b = zwarning(pos[3], scale[3], "pos", "scale")
+		prvm_cmds.VM_Warning(prog, "VM_drawcolorcodedstring: z value%s from %s discarded\n", a, b)
+	end
+
+	sx, sy = getdrawfontscale(prog)
+	hook(
+		"DrawQ_String_Scale",
+		pos[1],
+		pos[2],
+		s,
+		0,
+		scale[1],
+		scale[2],
+		sx,
+		sy,
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		alpha,
+		flag,
+		false,
+		getdrawfont(prog)
+	)
+	if prog.argc == 6 then -- also return vector of last color
+		local c = prvm_cmds.DrawQ_Color
+		SET_G_VECTOR(prog, OFS_RETURN, { c[1], c[2], c[3] })
+	else
+		SET_G_FLOAT(prog, OFS_RETURN, 1)
+	end
+end
+
+--[[
+=========
+VM_stringwidth
+
+float	stringwidth(string text, float allowColorCodes, float size)
+=========
+]]
+-- port: prvm_cmds.c VM_stringwidth L3505-3555 @xonotic-v0.8.6
+-- (no renderer: no font has glyphs and the hook's width is 0)
+function prvm_cmds.VM_stringwidth(prog: any)
+	local s
+	local szv = { 0, 0 }
+	local mult -- sz is intended font size so we can later add freetype support, mult is font size multiplier in pixels per character cell
+	local colors
+	local sx, sy
+	local maxlen = 0
+	SAFEPARMCOUNTRANGE(prog, 2, 3, "VM_drawstring")
+
+	sx, sy = getdrawfontscale(prog)
+	if prog.argc == 3 then
+		local v = G_VECTOR(prog, OFS_PARM0 + 6)
+		szv[1], szv[2] = v[1], v[2]
+		mult = 1
+	else
+		-- we want the width for 8x8 font size, divided by 8
+		szv[1], szv[2] = 8, 8
+		mult = R(0.125)
+		-- to make sure snapping is turned off, ALWAYS use a nontrivial scale in this case
+		if sx >= 0.9 and sx <= 1.1 then
+			mult = R(mult * 2)
+			sx = R(sx / 2)
+			sy = R(sy / 2)
+		end
+	end
+
+	s = libc.cstr(G_STRING(prog, OFS_PARM0))
+	colors = libc.toint(G_FLOAT(prog, OFS_PARM0 + 3))
+
+	local ok, w = hook(
+		"DrawQ_TextWidth_UntilWidth_TrackColors_Scale",
+		s,
+		maxlen,
+		szv[1],
+		szv[2],
+		sx,
+		sy,
+		colors == 0,
+		getdrawfont(prog),
+		1000000000
+	)
+	SET_G_FLOAT(prog, OFS_RETURN, R((if ok then w else 0) * mult))
+	--[[
+	(the C keeps the older sz / mult version commented out here)
+	]]
+end
+
+--[[
+=========
+VM_findfont
+
+float findfont(string s)
+=========
+]]
+-- port: prvm_cmds.c getdrawfontnum L3565-3573 @xonotic-v0.8.6
+local function getdrawfontnum(fontname: string): number
+	local dp_fonts = prvm_cmds.dp_fonts
+	for i = 0, dp_fonts.maxsize - 1 do
+		if dp_fonts.f[i].title == fontname then
+			return i
+		end
+	end
+	return -1
+end
+
+-- port: prvm_cmds.c VM_findfont L3575-3579 @xonotic-v0.8.6
+function prvm_cmds.VM_findfont(prog: any)
+	SAFEPARMCOUNT(prog, 1, "VM_findfont")
+	SET_G_FLOAT(prog, OFS_RETURN, getdrawfontnum(libc.cstr(G_STRING(prog, OFS_PARM0))))
+end
+
+--[[
+=========
+VM_loadfont
+
+float loadfont(string fontname, string fontmaps, string sizes, float slot)
+=========
+]]
+-- port: prvm_cmds.c VM_loadfont L3589-3721 @xonotic-v0.8.6
+-- (FindFont / LoadFont are gl_draw.c: hooks; without FindFont no font is found and it returns -1, as C does when
+-- FindFont fails. strchr / atoi / atof / COM_ParseToken_VM_Tokenize as in C.)
+function prvm_cmds.VM_loadfont(prog: any)
+	local fontname, filelist, sizes
+	local mainfont
+	local i, numsizes
+	local sz, scale, voffset
+	local f: any
+
+	SAFEPARMCOUNTRANGE(prog, 3, 6, "VM_loadfont")
+
+	fontname = libc.cstr(G_STRING(prog, OFS_PARM0))
+	if fontname == "" then
+		fontname = "default"
+	end
+
+	filelist = libc.cstr(G_STRING(prog, OFS_PARM0 + 3))
+	if filelist == "" then
+		filelist = "gfx/conchars"
+	end
+
+	sizes = libc.cstr(G_STRING(prog, OFS_PARM0 + 6))
+	if sizes == "" then
+		sizes = "10"
+	end
+
+	local dp_fonts = prvm_cmds.dp_fonts
+	-- find a font
+	f = nil
+	if prog.argc >= 4 then
+		i = libc.toint(G_FLOAT(prog, OFS_PARM0 + 9))
+		if i >= 0 and i < dp_fonts.maxsize then
+			f = i
+			dp_fonts.f[f].title = string.sub(fontname, 1, 63) -- replace name (char title[64])
+		end
+	end
+	if not f then
+		local _, found = hook("FindFont", fontname, true)
+		f = found
+	end
+	if not f then
+		SET_G_FLOAT(prog, OFS_RETURN, -1)
+		return -- something go wrong
+	end
+	local font = dp_fonts.f[f]
+
+	font.fallbacks = {}
+	font.fallback_faces = {}
+	for k = 0, MAX_FONT_FALLBACKS - 1 do
+		font.fallbacks[k] = ""
+		font.fallback_faces[k] = 0
+	end
+
+	-- first font is handled "normally"
+	local c = string.find(filelist, ":", 1, true)
+	local cm = string.find(filelist, ",", 1, true)
+	if c and (not cm or c < cm) then
+		font.req_face = libc.atoi(string.sub(filelist, c + 1))
+	else
+		font.req_face = 0
+		c = cm
+	end
+	if not c or (c - 1) > MAX_QPATH then
+		mainfont = string.sub(filelist, 1, MAX_QPATH - 1)
+	else
+		mainfont = string.sub(filelist, 1, c - 1)
+	end
+
+	-- handle fallbacks
+	i = 0
+	while i < MAX_FONT_FALLBACKS do
+		c = string.find(filelist, ",", 1, true)
+		if not c then
+			break
+		end
+		filelist = string.sub(filelist, c + 1)
+		if filelist == "" then
+			break
+		end
+		c = string.find(filelist, ":", 1, true)
+		cm = string.find(filelist, ",", 1, true)
+		if c and (not cm or c < cm) then
+			font.fallback_faces[i] = libc.atoi(string.sub(filelist, c + 1))
+		else
+			font.fallback_faces[i] = 0 -- f->req_face; could make it stick to the default-font's face index
+			c = cm
+		end
+		if not c or (c - 1) > MAX_QPATH then
+			font.fallbacks[i] = string.sub(filelist, 1, MAX_QPATH - 1)
+		else
+			font.fallbacks[i] = string.sub(filelist, 1, c - 1)
+		end
+		i += 1
+	end
+
+	-- handle sizes
+	font.req_sizes = {}
+	for k = 0, MAX_FONT_SIZES - 1 do
+		font.req_sizes[k] = -1
+	end
+	numsizes = 0
+	local pos: number? = 1
+	while true do
+		local ok
+		ok, pos = common.COM_ParseToken_VM_Tokenize(sizes, pos, false)
+		if not ok then
+			break
+		end
+		sz = R(libc.atof(common.com_token))
+		-- detect crap size
+		if sz < R(0.001) or sz > 1000.0 then
+			prvm_cmds.VM_Warning(prog, "VM_loadfont: crap size %s", common.com_token)
+			continue
+		end
+		-- check overflow
+		if numsizes == MAX_FONT_SIZES then
+			prvm_cmds.VM_Warning(prog, "VM_loadfont: MAX_FONT_SIZES = %i exceeded", MAX_FONT_SIZES)
+			break
+		end
+		font.req_sizes[numsizes] = sz
+		numsizes += 1
+	end
+
+	-- additional scale/hoffset parms
+	scale = 1
+	voffset = 0
+	if prog.argc >= 5 then
+		scale = G_FLOAT(prog, OFS_PARM0 + 12)
+		if scale <= 0 then
+			scale = 1
+		end
+	end
+	if prog.argc >= 6 then
+		voffset = G_FLOAT(prog, OFS_PARM0 + 15)
+	end
+
+	-- load
+	hook("LoadFont", true, mainfont, f, scale, voffset)
+
+	-- return index of loaded font
+	SET_G_FLOAT(prog, OFS_RETURN, f)
+end
+
+--[[
+=========
+VM_drawpic
+
+float	drawpic(vector position, string pic, vector size, vector rgb, float alpha, float flag)
+=========
+]]
+-- port: prvm_cmds.c VM_drawpic L3730-3767 @xonotic-v0.8.6
+function prvm_cmds.VM_drawpic(prog: any)
+	local picname
+	local size, pos, rgb
+	local flag = 0
+
+	SAFEPARMCOUNTRANGE(prog, 5, 6, "VM_drawpic")
+
+	picname = G_STRING(prog, OFS_PARM0 + 3)
+	prvm_cmds.VM_CheckEmptyString(prog, picname)
+	picname = libc.cstr(picname)
+
+	-- is pic cached ? no function yet for that
+	-- (if(!1) ...: never taken)
+
+	pos = G_VECTOR(prog, OFS_PARM0)
+	size = G_VECTOR(prog, OFS_PARM0 + 6)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 9)
+	if prog.argc >= 6 then
+		flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 15))
+	end
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawpic: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if pos[3] ~= 0 or size[3] ~= 0 then
+		local a, b = zwarning(pos[3], size[3], "pos", "size")
+		prvm_cmds.VM_Warning(prog, "VM_drawpic: z value%s from %s discarded\n", a, b)
+	end
+
+	hook(
+		"DrawQ_Pic",
+		pos[1],
+		pos[2],
+		picname,
+		size[1],
+		size[2],
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		G_FLOAT(prog, OFS_PARM0 + 12),
+		flag
+	)
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+--[[
+=========
+VM_drawrotpic
+
+float	drawrotpic(vector position, string pic, vector size, vector org, float angle, vector rgb, float alpha, float flag)
+=========
+]]
+-- port: prvm_cmds.c VM_drawrotpic L3775-3812 @xonotic-v0.8.6
+function prvm_cmds.VM_drawrotpic(prog: any)
+	local picname
+	local size, pos, org, rgb
+	local flag
+
+	SAFEPARMCOUNT(prog, 8, "VM_drawrotpic")
+
+	picname = G_STRING(prog, OFS_PARM0 + 3)
+	prvm_cmds.VM_CheckEmptyString(prog, picname)
+	picname = libc.cstr(picname)
+
+	-- is pic cached ? no function yet for that
+	-- (if(!1) ...: never taken)
+
+	pos = G_VECTOR(prog, OFS_PARM0)
+	size = G_VECTOR(prog, OFS_PARM0 + 6)
+	org = G_VECTOR(prog, OFS_PARM0 + 9)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 15)
+	flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 21))
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawrotpic: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if pos[3] ~= 0 or size[3] ~= 0 or org[3] ~= 0 then
+		prvm_cmds.VM_Warning(prog, "VM_drawrotpic: z value from pos/size/org discarded\n")
+	end
+
+	hook(
+		"DrawQ_RotPic",
+		pos[1],
+		pos[2],
+		picname,
+		size[1],
+		size[2],
+		org[1],
+		org[2],
+		G_FLOAT(prog, OFS_PARM0 + 12),
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		G_FLOAT(prog, OFS_PARM0 + 18),
+		flag
+	)
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+--[[
+=========
+VM_drawsubpic
+
+float	drawsubpic(vector position, vector size, string pic, vector srcPos, vector srcSize, vector rgb, float alpha, float flag)
+
+=========
+]]
+-- port: prvm_cmds.c VM_drawsubpic L3821-3866 @xonotic-v0.8.6
+function prvm_cmds.VM_drawsubpic(prog: any)
+	local picname
+	local size, pos, rgb, srcPos, srcSize, alpha
+	local flag
+
+	SAFEPARMCOUNT(prog, 8, "VM_drawsubpic")
+
+	picname = G_STRING(prog, OFS_PARM0 + 6)
+	prvm_cmds.VM_CheckEmptyString(prog, picname)
+	picname = libc.cstr(picname)
+
+	-- is pic cached ? no function yet for that
+	-- (if(!1) ...: never taken)
+
+	pos = G_VECTOR(prog, OFS_PARM0)
+	size = G_VECTOR(prog, OFS_PARM0 + 3)
+	srcPos = G_VECTOR(prog, OFS_PARM0 + 9)
+	srcSize = G_VECTOR(prog, OFS_PARM0 + 12)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 15)
+	alpha = G_FLOAT(prog, OFS_PARM0 + 18)
+	flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 21))
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawsubpic: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if pos[3] ~= 0 or size[3] ~= 0 then
+		local a, b = zwarning(pos[3], size[3], "pos", "size")
+		prvm_cmds.VM_Warning(prog, "VM_drawsubpic: z value%s from %s discarded\n", a, b)
+	end
+
+	local s2, t2 = R(srcPos[1] + srcSize[1]), R(srcPos[2] + srcSize[2])
+	hook(
+		"DrawQ_SuperPic",
+		pos[1],
+		pos[2],
+		picname,
+		size[1],
+		size[2],
+		srcPos[1],
+		srcPos[2],
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		alpha,
+		s2,
+		srcPos[2],
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		alpha,
+		srcPos[1],
+		t2,
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		alpha,
+		s2,
+		t2,
+		rgb[1],
+		rgb[2],
+		rgb[3],
+		alpha,
+		flag
+	)
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+--[[
+=========
+VM_drawfill
+
+float drawfill(vector position, vector size, vector rgb, float alpha, float flag)
+=========
+]]
+-- port: prvm_cmds.c VM_drawfill L3875-3900 @xonotic-v0.8.6
+function prvm_cmds.VM_drawfill(prog: any)
+	local size, pos, rgb
+	local flag
+
+	SAFEPARMCOUNT(prog, 5, "VM_drawfill")
+
+	pos = G_VECTOR(prog, OFS_PARM0)
+	size = G_VECTOR(prog, OFS_PARM0 + 3)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 6)
+	flag = libc.toint(G_FLOAT(prog, OFS_PARM0 + 12))
+
+	if flag < DRAWFLAG_NORMAL or flag >= DRAWFLAG_NUMFLAGS then
+		SET_G_FLOAT(prog, OFS_RETURN, -2)
+		prvm_cmds.VM_Warning(prog, "VM_drawfill: %s: wrong DRAWFLAG %i !\n", prog.name, flag)
+		return
+	end
+
+	if pos[3] ~= 0 or size[3] ~= 0 then
+		local a, b = zwarning(pos[3], size[3], "pos", "size")
+		prvm_cmds.VM_Warning(prog, "VM_drawfill: z value%s from %s discarded\n", a, b)
+	end
+
+	hook("DrawQ_Fill", pos[1], pos[2], size[1], size[2], rgb[1], rgb[2], rgb[3], G_FLOAT(prog, OFS_PARM0 + 9), flag)
+	SET_G_FLOAT(prog, OFS_RETURN, 1)
+end
+
+-- vid_conwidth / vid_conheight (vid_shared.c, registered by the video code: 0 while unregistered, as in
+-- engine/cl_input.luau)
+local function vid_con(name: string): number
+	return cvar_integer_unregistered0(name)
+end
+
+--[[
+=========
+VM_drawsetcliparea
+
+drawsetcliparea(float x, float y, float width, float height)
+=========
+]]
+-- port: prvm_cmds.c VM_drawsetcliparea L3909-3920 @xonotic-v0.8.6
+-- (bound(min, num, max) of mathlib.h with float / int operands: the comparisons and the float sums as in C)
+function prvm_cmds.VM_drawsetcliparea(prog: any)
+	local x, y, w, h
+	SAFEPARMCOUNT(prog, 4, "VM_drawsetcliparea")
+	local function bound(mn: number, num: number, mx: number): number
+		return if num >= mn then (if num < mx then num else mx) else mn
+	end
+	local cw, ch = vid_con("vid_conwidth"), vid_con("vid_conheight")
+	local p0, p1, p2, p3 =
+		G_FLOAT(prog, OFS_PARM0),
+		G_FLOAT(prog, OFS_PARM0 + 3),
+		G_FLOAT(prog, OFS_PARM0 + 6),
+		G_FLOAT(prog, OFS_PARM0 + 9)
+
+	x = R(bound(0, p0, cw))
+	y = R(bound(0, p1, ch))
+	w = R(bound(0, R(R(p2 + p0) - x), R(cw - x)))
+	h = R(bound(0, R(R(p3 + p1) - y), R(ch - y)))
+
+	hook("DrawQ_SetClipArea", x, y, w, h)
+end
+
+--[[
+=========
+VM_drawresetcliparea
+
+drawresetcliparea()
+=========
+]]
+-- port: prvm_cmds.c VM_drawresetcliparea L3929-3934 @xonotic-v0.8.6
+function prvm_cmds.VM_drawresetcliparea(prog: any)
+	SAFEPARMCOUNT(prog, 0, "VM_drawresetcliparea")
+
+	hook("DrawQ_ResetClipArea")
+end
+
+--[[
+=========
+VM_getimagesize
+
+vector	getimagesize(string pic)
+=========
+]]
+-- port: prvm_cmds.c VM_getimagesize L3943-3965 @xonotic-v0.8.6
+function prvm_cmds.VM_getimagesize(prog: any)
+	local p
+	local pic
+
+	SAFEPARMCOUNT(prog, 1, "VM_getimagesize")
+
+	p = G_STRING(prog, OFS_PARM0)
+	prvm_cmds.VM_CheckEmptyString(prog, p)
+
+	local ok
+	ok, pic = hook("Draw_CachePic_Flags", libc.cstr(p), CACHEPICFLAG_NOTPERSISTENT)
+	local g = prog.globals
+	if not ok or pic == nil or pic.notexture then
+		buffer.writef32(g, OFS_RETURN * 4, 0)
+		buffer.writef32(g, OFS_RETURN * 4 + 4, 0)
+	else
+		buffer.writef32(g, OFS_RETURN * 4, pic.width)
+		buffer.writef32(g, OFS_RETURN * 4 + 4, pic.height)
+	end
+	buffer.writef32(g, OFS_RETURN * 4 + 8, 0)
+end
+
+--[[
+=========
+VM_keynumtostring
+
+string keynumtostring(float keynum)
+=========
+]]
+-- port: prvm_cmds.c VM_keynumtostring L3974-3980 @xonotic-v0.8.6
+-- (keys.c is not ported: without it every keynum is unknown, Key_KeynumToString's "<UNKNOWN KEYNUM>")
+function prvm_cmds.VM_keynumtostring(prog: any)
+	SAFEPARMCOUNT(prog, 1, "VM_keynumtostring")
+
+	local ok, s = hook("Key_KeynumToString", libc.toint(G_FLOAT(prog, OFS_PARM0)))
+	SET_G_INT(prog, OFS_RETURN, prvm_edict.PRVM_SetTempString(prog, if ok then s else "<UNKNOWN KEYNUM>"))
+end
+
+--[[
+=========
+VM_findkeysforcommand
+
+string	findkeysforcommand(string command, float bindmap)
+
+the returned string is an altstring
+=========
+]]
+local FKFC_NUMKEYS = 5
+-- port: prvm_cmds.c VM_findkeysforcommand L3993-4019 @xonotic-v0.8.6
+-- (no key system: no key is bound, Key_FindKeysForCommand fills keys with -1)
+function prvm_cmds.VM_findkeysforcommand(prog: any)
+	local cmdname
+	local ret
+	local keys
+	local bindmap
+
+	SAFEPARMCOUNTRANGE(prog, 1, 2, "VM_findkeysforcommand")
+
+	cmdname = G_STRING(prog, OFS_PARM0)
+	if prog.argc == 2 then
+		-- bound(-1, PRVM_G_FLOAT(OFS_PARM1), MAX_BINDMAPS-1): float compare, converted to int
+		local v = G_FLOAT(prog, OFS_PARM0 + 3)
+		bindmap = libc.toint(if v >= -1 then (if v < MAX_BINDMAPS - 1 then v else MAX_BINDMAPS - 1) else -1)
+	else
+		bindmap = 0 -- consistent to "bind"
+	end
+
+	prvm_cmds.VM_CheckEmptyString(prog, cmdname)
+
+	local ok, k = hook("Key_FindKeysForCommand", libc.cstr(cmdname), FKFC_NUMKEYS, bindmap)
+	keys = if ok then k else { -1, -1, -1, -1, -1 }
+
+	local parts = {}
+	for i = 1, FKFC_NUMKEYS do
+		table.insert(parts, string.format(" '%i'", keys[i]))
+	end
+	ret = string.sub(table.concat(parts), 1, VM_STRINGTEMP_LENGTH - 1)
+
+	SET_G_INT(prog, OFS_RETURN, prvm_edict.PRVM_SetTempString(prog, ret))
+end
+
+--[[
+=========
+VM_stringtokeynum
+
+float stringtokeynum(string key)
+=========
+]]
+-- port: prvm_cmds.c VM_stringtokeynum L4028-4033 @xonotic-v0.8.6
+-- (no key system: Key_StringToKeynum finds no name, -1)
+function prvm_cmds.VM_stringtokeynum(prog: any)
+	SAFEPARMCOUNT(prog, 1, "VM_keynumtostring")
+
+	local ok, n = hook("Key_StringToKeynum", libc.cstr(G_STRING(prog, OFS_PARM0)))
+	SET_G_FLOAT(prog, OFS_RETURN, if ok then n else -1)
+end
+
+-- bound(-1, f, MAX_BINDMAPS-1) of a float, converted to int
+local function bindmapof(f: number): number
+	return libc.toint(if f >= -1 then (if f < MAX_BINDMAPS - 1 then f else MAX_BINDMAPS - 1) else -1)
+end
+
+--[[
+=========
+VM_getkeybind
+
+string getkeybind(float key, float bindmap)
+=========
+]]
+-- port: prvm_cmds.c VM_getkeybind L4042-4052 @xonotic-v0.8.6
+-- (no key system: no binding, Key_GetBind's NULL, the null string)
+function prvm_cmds.VM_getkeybind(prog: any)
+	local bindmap
+	SAFEPARMCOUNTRANGE(prog, 1, 2, "VM_CL_getkeybind")
+	if prog.argc == 2 then
+		bindmap = bindmapof(G_FLOAT(prog, OFS_PARM0 + 3))
+	else
+		bindmap = 0 -- consistent to "bind"
+	end
+
+	local ok, s = hook("Key_GetBind", libc.toint(G_FLOAT(prog, OFS_PARM0)), bindmap)
+	SET_G_INT(prog, OFS_RETURN, prvm_edict.PRVM_SetTempString(prog, if ok then s else nil))
+end
+
+--[[
+=========
+VM_setkeybind
+
+float setkeybind(float key, string cmd, float bindmap)
+=========
+]]
+-- port: prvm_cmds.c VM_setkeybind L4061-4073 @xonotic-v0.8.6
+function prvm_cmds.VM_setkeybind(prog: any)
+	local bindmap
+	SAFEPARMCOUNTRANGE(prog, 2, 3, "VM_CL_setkeybind")
+	if prog.argc == 3 then
+		bindmap = bindmapof(G_FLOAT(prog, OFS_PARM0 + 6))
+	else
+		bindmap = 0 -- consistent to "bind"
+	end
+
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+	local ok, r =
+		hook("Key_SetBinding", libc.toint(G_FLOAT(prog, OFS_PARM0)), bindmap, libc.cstr(G_STRING(prog, OFS_PARM0 + 3)))
+	if ok and r then
+		SET_G_FLOAT(prog, OFS_RETURN, 1)
+	end
+end
+
+--[[
+=========
+VM_getbindmap
+
+vector getbindmaps()
+=========
+]]
+-- port: prvm_cmds.c VM_getbindmaps L4082-4090 @xonotic-v0.8.6
+-- (keys.c's static int key_bmap, key_bmap2 start as 0, 0)
+function prvm_cmds.VM_getbindmaps(prog: any)
+	local fg, bg
+	SAFEPARMCOUNT(prog, 0, "VM_CL_getbindmap")
+	local ok, a, b = hook("Key_GetBindMap")
+	fg, bg = if ok then a else 0, if ok then b else 0
+	SET_G_VECTOR(prog, OFS_RETURN, { fg, bg, 0 })
+end
+
+--[[
+=========
+VM_setbindmap
+
+float setbindmaps(vector bindmap)
+=========
+]]
+-- port: prvm_cmds.c VM_setbindmaps L4099-4106 @xonotic-v0.8.6
+function prvm_cmds.VM_setbindmaps(prog: any)
+	SAFEPARMCOUNT(prog, 1, "VM_CL_setbindmap")
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+	local v = G_VECTOR(prog, OFS_PARM0)
+	if v[3] == 0 then
+		local ok, r = hook("Key_SetBindMap", libc.toint(v[1]), libc.toint(v[2]))
+		if ok and r then
+			SET_G_FLOAT(prog, OFS_RETURN, 1)
+		end
+	end
+end
+
+--[[
+========================
+VM_gecko_create
+
+float[bool] gecko_create( string name )
+========================
+]]
+-- port: prvm_cmds.c VM_gecko_create L4232-4235 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_create(prog: any)
+	-- REMOVED
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+end
+
+-- port: prvm_cmds.c VM_gecko_destroy L4244-4246 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_destroy(_prog: any)
+	-- REMOVED
+end
+
+-- port: prvm_cmds.c VM_gecko_navigate L4255-4257 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_navigate(_prog: any)
+	-- REMOVED
+end
+
+-- port: prvm_cmds.c VM_gecko_keyevent L4266-4269 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_keyevent(prog: any)
+	-- REMOVED
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+end
+
+-- port: prvm_cmds.c VM_gecko_movemouse L4278-4280 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_movemouse(_prog: any)
+	-- REMOVED
+end
+
+-- port: prvm_cmds.c VM_gecko_resize L4290-4292 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_resize(_prog: any)
+	-- REMOVED
+end
+
+-- port: prvm_cmds.c VM_gecko_get_texture_extent L4302-4306 @xonotic-v0.8.6
+function prvm_cmds.VM_gecko_get_texture_extent(prog: any)
+	-- REMOVED
+	SET_G_FLOAT(prog, OFS_RETURN, 0)
+	SET_G_FLOAT(prog, OFS_RETURN + 1, 0)
+end
+
+--[[
+========================
+VM_drawline
+
+void drawline(float width, vector pos1, vector pos2, vector rgb, float alpha, float flags)
+========================
+]]
+-- port: prvm_cmds.c VM_drawline L4355-4369 @xonotic-v0.8.6
+function prvm_cmds.VM_drawline(prog: any)
+	local c1, c2, rgb
+	local alpha, width
+	local flags
+
+	SAFEPARMCOUNT(prog, 6, "VM_drawline")
+	width = G_FLOAT(prog, OFS_PARM0)
+	c1 = G_VECTOR(prog, OFS_PARM0 + 3)
+	c2 = G_VECTOR(prog, OFS_PARM0 + 6)
+	rgb = G_VECTOR(prog, OFS_PARM0 + 9)
+	alpha = G_FLOAT(prog, OFS_PARM0 + 12)
+	flags = bit32.band(libc.toint(G_FLOAT(prog, OFS_PARM0 + 15)), 255) -- unsigned char
+	hook("DrawQ_Line", width, c1[1], c1[2], c2[1], c2[2], rgb[1], rgb[2], rgb[3], alpha, flags)
+end
+
+local lazy_netconn: any = nil
+local NET_EXTRESPONSE_MAX = 16 -- netconn.h
+--string(prvm_prog_t *prog) getextresponse = #624; // returns the next extResponse packet that was sent to this client
+-- port: prvm_cmds.c VM_CL_getextresponse L6381-6394 @xonotic-v0.8.6
+function prvm_cmds.VM_CL_getextresponse(prog: any)
+	SAFEPARMCOUNT(prog, 0, "VM_argv")
+	if not lazy_netconn then
+		lazy_netconn = require("./netconn") -- netconn requires modules that require this one
+	end
+	local nc = lazy_netconn
+
+	if nc.cl_net_extresponse_count <= 0 then
+		SET_G_INT(prog, OFS_RETURN, 0) -- OFS_NULL
+	else
+		local first
+		nc.cl_net_extresponse_count -= 1
+		first = (nc.cl_net_extresponse_last + NET_EXTRESPONSE_MAX - nc.cl_net_extresponse_count) % NET_EXTRESPONSE_MAX
+		SET_G_INT(prog, OFS_RETURN, prvm_edict.PRVM_SetTempString(prog, nc.cl_net_extresponse[first]))
+	end
+end
+
+local lazy_client: any = nil
+--#349 float() isdemo
+-- port: prvm_cmds.c VM_CL_isdemo L6418-6422 @xonotic-v0.8.6
+function prvm_cmds.VM_CL_isdemo(prog: any)
+	SAFEPARMCOUNT(prog, 0, "VM_CL_isdemo")
+	if not lazy_client then
+		lazy_client = require("./client")
+	end
+	SET_G_FLOAT(prog, OFS_RETURN, if lazy_client.cls.demoplayback then 1 else 0)
+end
+
+--#355 float() videoplaying
+-- port: prvm_cmds.c VM_CL_videoplaying L6425-6429 @xonotic-v0.8.6
+function prvm_cmds.VM_CL_videoplaying(prog: any)
+	SAFEPARMCOUNT(prog, 0, "VM_CL_videoplaying")
+	SET_G_FLOAT(prog, OFS_RETURN, if prvm_cmds.cl_videoplaying then 1 else 0)
+end
+
+-- edict_odefunc_t types (progsvm.h)
+local ODEFUNC_ENABLE, ODEFUNC_DISABLE, ODEFUNC_FORCE, ODEFUNC_TORQUE = 1, 2, 3, 4
+local MOVETYPE_PHYSICS = 32 -- server.h L336
+-- PRVM_serveredictfloat(ed, movetype) (0 when the progs lack the field)
+local function movetype(prog: any, ed: number): number
+	return edfloat(prog, ed * prog.entityfields, "movetype")
+end
+
+-- void(entity e, float physics_enabled) physics_enable = #;
+-- port: prvm_cmds.c VM_physics_enable L7286-7307 @xonotic-v0.8.6
+-- (ed is never NULL: PRVM_G_EDICT points into the edicts array)
+function prvm_cmds.VM_physics_enable(prog: any)
+	local ed
+	local f
+
+	SAFEPARMCOUNT(prog, 2, "VM_physics_enable")
+	ed = G_EDICTNUM(prog, OFS_PARM0)
+	-- entity should have MOVETYPE_PHYSICS already set, this can damage memory (making leaked allocation) so warn about this even if non-developer
+	if movetype(prog, ed) ~= MOVETYPE_PHYSICS then
+		prvm_cmds.VM_Warning(prog, "VM_physics_enable: entity is not MOVETYPE_PHYSICS!\n")
+		return
+	end
+	f = { type = if G_FLOAT(prog, OFS_PARM0 + 3) == 0 then ODEFUNC_DISABLE else ODEFUNC_ENABLE }
+	hook("VM_physics_ApplyCmd", ed, f)
+end
+
+-- void(entity e, vector force, vector relative_ofs) physics_addforce = #;
+-- port: prvm_cmds.c VM_physics_addforce L7310-7333 @xonotic-v0.8.6
+function prvm_cmds.VM_physics_addforce(prog: any)
+	local ed
+	local f
+
+	SAFEPARMCOUNT(prog, 3, "VM_physics_addforce")
+	ed = G_EDICTNUM(prog, OFS_PARM0)
+	-- entity should have MOVETYPE_PHYSICS already set, this can damage memory (making leaked allocation) so warn about this even if non-developer
+	if movetype(prog, ed) ~= MOVETYPE_PHYSICS then
+		prvm_cmds.VM_Warning(prog, "VM_physics_addforce: entity is not MOVETYPE_PHYSICS!\n")
+		return
+	end
+	f = { type = ODEFUNC_FORCE, v1 = G_VECTOR(prog, OFS_PARM0 + 3), v2 = G_VECTOR(prog, OFS_PARM0 + 6) }
+	hook("VM_physics_ApplyCmd", ed, f)
+end
+
+-- void(entity e, vector torque) physics_addtorque = #;
+-- port: prvm_cmds.c VM_physics_addtorque L7336-7358 @xonotic-v0.8.6
+function prvm_cmds.VM_physics_addtorque(prog: any)
+	local ed
+	local f
+
+	SAFEPARMCOUNT(prog, 2, "VM_physics_addtorque")
+	ed = G_EDICTNUM(prog, OFS_PARM0)
+	-- entity should have MOVETYPE_PHYSICS already set, this can damage memory (making leaked allocation) so warn about this even if non-developer
+	if movetype(prog, ed) ~= MOVETYPE_PHYSICS then
+		prvm_cmds.VM_Warning(prog, "VM_physics_addtorque: entity is not MOVETYPE_PHYSICS!\n")
+		return
+	end
+	f = { type = ODEFUNC_TORQUE, v1 = G_VECTOR(prog, OFS_PARM0 + 3) }
+	hook("VM_physics_ApplyCmd", ed, f)
+end
+
+-- port: prvm_cmds.c VM_coverage L7361-7366 @xonotic-v0.8.6
+-- (prog->explicit_profile[] is prog.explicit_profile, created zeroed on first use)
+function prvm_cmds.VM_coverage(prog: any)
+	SAFEPARMCOUNT(prog, 0, "VM_coverage")
+	prog.explicit_profile = prog.explicit_profile or {}
+	local n = prog.explicit_profile[prog.xstatement] or 0
+	prog.explicit_profile[prog.xstatement] = n + 1
+	if n == 0 and bit32.band(cvar_integer_unregistered0("prvm_coverage"), 2) ~= 0 then
+		hook("PRVM_ExplicitCoverageEvent", prog, prog.xfunction, prog.xstatement)
+	end
+end
+
+-- the client / menu builtins of this file ported above, by C name (engine/clvm_cmds.luau uses them; they are not
+-- in prvm_cmds.BUILTINS, the table engine/svvm_cmds.luau copies, so the server stubs keep their behaviour)
+prvm_cmds.CLIENT_BUILTINS = {
+	VM_centerprint = prvm_cmds.VM_centerprint,
+	VM_precache_sound = prvm_cmds.VM_precache_sound,
+	VM_getsoundtime = prvm_cmds.VM_getsoundtime,
+	VM_soundlength = prvm_cmds.VM_soundlength,
+	VM_iscachedpic = prvm_cmds.VM_iscachedpic,
+	VM_precache_pic = prvm_cmds.VM_precache_pic,
+	VM_freepic = prvm_cmds.VM_freepic,
+	VM_drawcharacter = prvm_cmds.VM_drawcharacter,
+	VM_drawstring = prvm_cmds.VM_drawstring,
+	VM_drawcolorcodedstring = prvm_cmds.VM_drawcolorcodedstring,
+	VM_stringwidth = prvm_cmds.VM_stringwidth,
+	VM_findfont = prvm_cmds.VM_findfont,
+	VM_loadfont = prvm_cmds.VM_loadfont,
+	VM_drawpic = prvm_cmds.VM_drawpic,
+	VM_drawrotpic = prvm_cmds.VM_drawrotpic,
+	VM_drawsubpic = prvm_cmds.VM_drawsubpic,
+	VM_drawfill = prvm_cmds.VM_drawfill,
+	VM_drawsetcliparea = prvm_cmds.VM_drawsetcliparea,
+	VM_drawresetcliparea = prvm_cmds.VM_drawresetcliparea,
+	VM_getimagesize = prvm_cmds.VM_getimagesize,
+	VM_keynumtostring = prvm_cmds.VM_keynumtostring,
+	VM_findkeysforcommand = prvm_cmds.VM_findkeysforcommand,
+	VM_stringtokeynum = prvm_cmds.VM_stringtokeynum,
+	VM_getkeybind = prvm_cmds.VM_getkeybind,
+	VM_setkeybind = prvm_cmds.VM_setkeybind,
+	VM_getbindmaps = prvm_cmds.VM_getbindmaps,
+	VM_setbindmaps = prvm_cmds.VM_setbindmaps,
+	VM_gecko_create = prvm_cmds.VM_gecko_create,
+	VM_gecko_destroy = prvm_cmds.VM_gecko_destroy,
+	VM_gecko_navigate = prvm_cmds.VM_gecko_navigate,
+	VM_gecko_keyevent = prvm_cmds.VM_gecko_keyevent,
+	VM_gecko_movemouse = prvm_cmds.VM_gecko_movemouse,
+	VM_gecko_resize = prvm_cmds.VM_gecko_resize,
+	VM_gecko_get_texture_extent = prvm_cmds.VM_gecko_get_texture_extent,
+	VM_drawline = prvm_cmds.VM_drawline,
+	VM_CL_getextresponse = prvm_cmds.VM_CL_getextresponse,
+	VM_CL_isdemo = prvm_cmds.VM_CL_isdemo,
+	VM_CL_videoplaying = prvm_cmds.VM_CL_videoplaying,
+	VM_physics_enable = prvm_cmds.VM_physics_enable,
+	VM_physics_addforce = prvm_cmds.VM_physics_addforce,
+	VM_physics_addtorque = prvm_cmds.VM_physics_addtorque,
+	VM_coverage = prvm_cmds.VM_coverage,
+} :: { [string]: (prog: any) -> () }
 
 prvm_cmds.BUILTINS = {
 	VM_cvar = prvm_cmds.VM_cvar,

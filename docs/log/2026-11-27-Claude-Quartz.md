@@ -227,3 +227,58 @@ platform_net_signon 24, cl_parse 115, cl_input 43, cl_signon 21. Lint clean, che
 2. Host_Name_f / Color_f / Rate_f / Playermodel_f / Playerskin_f (server side of the userinfo commands).
 3. The ported client through platform/net in Studio (replaces the scripted test client), then the renderer.
 4. Boot time in Roblox (95-155 s) and memory; C reference for sv_user.c, the send side, cl_parse / cl_input.
+---
+
+# Part 5 — M5-CSQC + M4-CLCMD (2026-11-29)
+
+## Goal
+The client QuakeC VM, so the ported client can follow a Xonotic server; the server's client commands.
+
+## Done
+- **engine/csprogs.luau** (Helper W): all of csprogs.c (CL_VM_Init with the compiled csprogs through
+  `csprogs.vm_setup_opts = { install, onStub }`, CLVM_* hooks, CSQC_ReadEntities, CL_VM_Parse_*, CL_VM_UpdateView,
+  CSQC_AddRenderEdict, input events ...). CLVM_prog = `cvar.prvm_prog_list[1]`. **engine/cl_collision.luau:**
+  all of cl_collision.c (CL_TraceBox / Line / Point equal the SV_ twins on 400 random traces).
+- **engine/clvm_cmds.luau** (Helper X): `vm_cl_builtins` (644 entries, 311 non-NULL), every one ported: ~85
+  pure state, ~80 with hooks for drawing / sound / particles / renderer (`clvm_cmds.hooks`, `prvm_cmds.hooks`,
+  `cl_parse.hooks`: nil = NOT YET PORTED once + the value C gives when the subsystem is missing). 42 shared VM_*
+  builtins added to prvm_cmds.luau as `prvm_cmds.CLIENT_BUILTINS` (the server table is unchanged).
+- **Goal reached** (tests/integration/cl_signon.test.luau): CL_VM_Init loads csprogs.dat (crc 18349 = the
+  server's), CSQC_Init runs, signon 1 / 2 / 3 / 4 at frames 24 / 26 / 27 / 28, then 300 in-game frames: 1,568
+  CSQC_Ent_Update (210 new entities), 216 removes, server cmd.sequence 0 → 299 and latestframenum 0 → 300, the
+  client's own player origin within 1/8 of the server's, 0 builtins hit as stubs, 0 QC warnings, 18.7 ms per
+  frame for server + client.
+- **engine/host_cmd.luau** (Helper Y): every Cmd_AddCommand_WithClientCommand function + status, ping(s), say /
+  say_team / tell, name, playermodel / playerskin, color, rate, kill, pause, kick, give, changelevel, restart,
+  user(s), fullserverinfo, fullinfo, setinfo, sendcvar, maxplayers. On the real match the connected client is
+  "netclient" (was "unconnected"), rate 25000, colors 76 through QC SV_ChangeTeam, playermodel set.
+
+## Files changed
+engine/{csprogs,clvm_cmds,cl_collision}.luau (new), engine/{prvm_cmds,svvm_cmds,cl_parse,cl_main,client,host_cmd,
+common,cmd}.luau, tests/unit/{clvm_cmds,cl_collision,host_clientcmd}.test.luau,
+tests/integration/{cl_signon,sv_clientcmd_match}.test.luau.
+
+## Tests run and results
+Whole suite in one process, BOTMATCH_FRAMES=600: all files pass (see PR). clvm_cmds 172 checks, cl_collision 41,
+host_clientcmd 172, sv_clientcmd_match 21, cl_signon 30+. Lint clean, check_port_lines 0 wrong.
+Not checked against C: csprogs.c, clvm_cmds.c, cl_collision.c, host_cmd.c (unit + match tests only).
+
+## Problems / dead ends
+- CL_VM_UpdateView is ported but nothing calls it (the screen update is not ported), so CSQC_Think / Predraw /
+  AddRenderEdict and all drawing builtins do not run in the frame yet. CL_VM_PreventInformationLeaks belongs
+  in Host_Main_Frame before Cbuf_Frame (host.luau L685 comment) and is not called yet.
+- cmd.luau's csqc command dispatch (CL_VM_ConsoleCommand) and Cmd_ClearCsqcFuncs are NOT YET PORTED: `cl_cmd`
+  hits host.luau's stub (which prints every time, not once). cvar.luau does not send changed userinfo cvars
+  (CL_SetInfo ... CVAR_NQUSERINFOHACK). `download` / `sv_startdownload` client commands (sv_main.c) are stubs.
+- The test harness registers client cvars after the configs ran and re-applies `cl_movement 1` by hand.
+- NOT YET PORTED lines of the goal run = the remaining client work: screen / renderer (CL_UpdateScreen,
+  CL_UpdateWorld, R_Modules_NewMap, CL_UpdateRenderEntity, Draw_CachePic_Flags, DrawQ_*, Sbar_SortFrags),
+  sound (S_Update, S_PrecacheSound, S_StaticSound, CDAudio_Play), input / view (IN_Move, V_StopPitchDrift,
+  V_CalcRefdefUsing), collision cache, World_Start / physics, Curl_*.
+
+## Next step
+1. The frame the client draws: cl_screen.c CL_UpdateScreen → CL_VM_UpdateView → R_RenderView path with the
+   Roblox renderer behind the hooks (platform/render): world surfaces, entity models, 2D HUD (DrawQ_*).
+2. The ported client in Studio through platform/net (server + client DataModels), replacing the scripted client.
+3. cmd.luau csqc commands, CL_SetInfo from cvars, CL_VM_PreventInformationLeaks call, view.c, input (platform/input).
+4. C references: csprogs / clvm_cmds / cl_collision / host_cmd / sv_user / send side.

@@ -1049,6 +1049,7 @@ local function Cmd_ForwardToServer()
 	end
 	cmd.Cmd_ForwardStringToServer(s)
 end
+cmd.Cmd_ForwardToServer = Cmd_ForwardToServer -- (called by the host_cmd.c commands, engine/host_cmd.luau)
 
 -- port: cmd.c Cmd_Init L1468-1478 @xonotic-v0.8.6
 function cmd.Cmd_Init()
