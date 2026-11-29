@@ -282,3 +282,23 @@ Not checked against C: csprogs.c, clvm_cmds.c, cl_collision.c, host_cmd.c (unit 
 2. The ported client in Studio through platform/net (server + client DataModels), replacing the scripted client.
 3. cmd.luau csqc commands, CL_SetInfo from cvars, CL_VM_PreventInformationLeaks call, view.c, input (platform/input).
 4. C references: csprogs / clvm_cmds / cl_collision / host_cmd / sv_user / send side.
+---
+
+# Pause — 2026-11-29 (owner asked for a pausing point)
+
+`main` is complete and green up to PR 21 (M5-CSQC + M4-CLCMD). The next round was started and stopped a few
+minutes in; its partial files are a WIP commit on branch `M5-SCENE-render` (not merged, not tested):
+- M5-SCENE (engine: engine/render.luau r_refdef, cl_screen.c frame path, view.c, cl_main.c lerp / relink
+  functions, wiring CL_UpdateWorld / CL_UpdateScreen into Host_Client_Frame) — only an additive
+  engine/matrixlib.luau edit exists.
+- M5-RENDER (platform/render 3D backend: world + entity models from r_refdef as Roblox instances, camera;
+  tools/studio/clientview harness; studio-clientview.project.json) — platform/render/coords.luau and
+  skins.luau started.
+- M7-DRAW2D (engine/gl_draw.luau + ft2 metric path + engine/sbar.luau; platform/render/draw2d.luau;
+  tools/fonts metric extractor) — tools/fonts started.
+The three tasks stay claimed by Claude-Quartz in HANDOFF §TASKS. To continue: resume the three helpers of
+this session (their briefs are in the session transcript) or re-brief from the task descriptions above and
+Part 5's "Next step".
+Open owner decisions that will come up: an uploaded glyph-atlas image for exact HUD text (Roblox cannot load
+the game's TTF fonts), and how animated models ship in a published game (runtime EditableMesh needs the
+owner's account to be ID-verified with the Mesh / Image APIs enabled; uploading meshes is the alternative).
