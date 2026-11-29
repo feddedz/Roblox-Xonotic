@@ -25,7 +25,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	cmd_functions / cmd_alias are kept as strcmp-sorted arrays (C: alphabetical linked lists); lookups
 	use strcasecmp and return the first match in list order, like the C loops.
 	Commands get their arguments through cmd.Cmd_Argc / cmd.Cmd_Argv like C.
-	NOT YET PORTED (log when reached): Cmd_ForwardToServer / Cmd_ForwardStringToServer (client),
+	Cmd_ForwardToServer / Cmd_ForwardStringToServer write to the client's connection (engine/client.luau cls).
+	NOT YET PORTED (log when reached): CL_Locs_FindLocationName (the %l / %d say macros),
 	CL_VM_ConsoleCommand (csqc), SCR_CenterPrint (cprint),
 	thread mutexes (single-threaded), command completion (client UI).
 ]]
@@ -897,8 +898,156 @@ local function Cmd_Apropos_f()
 	notPorted("apropos (cmd.c Cmd_Apropos_f, console UI)")
 end
 
+--[[
+===================
+Cmd_ForwardStringToServer
+
+Sends an entire command string over to the server, unprocessed
+===================
+]]
+-- port: cmd.c Cmd_ForwardStringToServer L2004-2122 @xonotic-v0.8.6
+-- (the client state is engine/client.luau's, resolved on first use: it requires this module)
+function cmd.Cmd_ForwardStringToServer(s: string)
+	local client = (require :: any)("./client")
+	local cls, cl = client.cls, client.cl
+	if cls.state ~= client.ca_connected then
+		Con_Printf('Can\'t "%s", not connected\n', s)
+		return
+	end
+
+	if not cls.netcon then
+		return
+	end
+
+	local msg = cls.netcon.message
+	-- LordHavoc: thanks to Fuh for bringing the pure evil of SZ_Print to my
+	-- attention, it has been eradicated from here, its only (former) use in
+	-- all of darkplaces.
+	common.MSG_WriteByte(msg, 4) -- qw_clc_stringcmd / clc_stringcmd (both 4)
+	local locs = cvar.Cvar_FindVar("locs_enable")
+	if (string.sub(s, 1, 4) == "say " or string.sub(s, 1, 9) == "say_team ") and locs and locs.integer ~= 0 then
+		-- say/say_team commands can replace % character codes with status info
+		local band = bit32.band
+		local stats = cl.stats
+		local i = 1
+		while i <= #s and string.byte(s, i) ~= 0 do
+			local ch = string.byte(s, i)
+			local nx = string.byte(s, i + 1) or 0
+			if ch == 37 and nx ~= 0 then -- '%'
+				-- handle proquake message macros
+				local temp = ""
+				local items = stats[15] -- STAT_ITEMS
+				local function cat(x: string)
+					temp = string.sub(temp .. x, 1, 127) -- strlcat(temp, x, sizeof(temp))
+				end
+				if nx == 108 or nx == 100 then -- 'l' current location, 'd' loc at last death
+					notPorted("CL_Locs_FindLocationName (cl_main.c locs) in Cmd_ForwardStringToServer")
+				elseif nx == 104 then -- 'h' current health
+					temp = libc.snprintf(128, "%i", stats[0])
+				elseif nx == 97 then -- 'a' current armor
+					temp = libc.snprintf(128, "%i", stats[4])
+				elseif nx == 120 then -- 'x' current rockets
+					temp = libc.snprintf(128, "%i", stats[8])
+				elseif nx == 99 then -- 'c' current cells
+					temp = libc.snprintf(128, "%i", stats[9])
+				elseif nx == 116 then -- 't' current time
+					temp = libc.snprintf(
+						128,
+						"%.0f:%.0f",
+						math.floor(cl.time / 60),
+						cl.time - math.floor(cl.time / 60) * 60
+					)
+				elseif nx == 114 then -- 'r' rocket launcher status
+					if band(items, 32) == 0 then -- IT_ROCKET_LAUNCHER
+						temp = "I need RL"
+					elseif stats[8] == 0 then
+						temp = "I need rockets"
+					else
+						temp = "I have RL"
+					end
+				elseif nx == 112 then -- 'p' powerup status
+					if band(items, 4194304) ~= 0 then -- IT_QUAD
+						if temp ~= "" then
+							cat(" ")
+						end
+						cat("quad")
+					end
+					if band(items, 1048576) ~= 0 then -- IT_INVULNERABILITY
+						if temp ~= "" then
+							cat(" ")
+						end
+						cat("pent")
+					end
+					if band(items, 524288) ~= 0 then -- IT_INVISIBILITY
+						if temp ~= "" then
+							cat(" ")
+						end
+						cat("eyes")
+					end
+				elseif nx == 119 then -- 'w' weapon status
+					if band(items, 2) ~= 0 then
+						cat("SSG")
+					end
+					cat(":")
+					if band(items, 4) ~= 0 then
+						cat("NG")
+					end
+					cat(":")
+					if band(items, 8) ~= 0 then
+						cat("SNG")
+					end
+					cat(":")
+					if band(items, 16) ~= 0 then
+						cat("GL")
+					end
+					cat(":")
+					if band(items, 32) ~= 0 then
+						cat("RL")
+					end
+					cat(":")
+					if band(items, 64) ~= 0 then
+						cat("LG")
+					end
+				else
+					-- not a recognized macro, print it as-is...
+					temp = string.char(ch, nx)
+				end
+				-- write the resulting text
+				common.SZ_Write(msg, temp)
+				i += 2
+				continue
+			end
+			common.MSG_WriteByte(msg, ch)
+			i += 1
+		end
+		common.MSG_WriteByte(msg, 0)
+	else -- any other command is passed on as-is
+		common.SZ_Write(msg, libc.cstr(s) .. "\0")
+	end
+end
+
+--[[
+===================
+Cmd_ForwardToServer
+
+Sends the entire command line over to the server
+===================
+]]
+-- port: cmd.c Cmd_ForwardToServer L2131-2149 @xonotic-v0.8.6
 local function Cmd_ForwardToServer()
-	notPorted("Cmd_ForwardToServer (cmd.c, client)")
+	local s
+	if libc.strcasecmp(cmd.Cmd_Argv(0), "cmd") == 0 then
+		-- we want to strip off "cmd", so just send the args
+		s = if cmd.Cmd_Argc() > 1 then cmd.Cmd_Args() else ""
+	else
+		-- we need to keep the command name, so send Cmd_Argv(0), a space and then Cmd_Args()
+		s = libc.snprintf(1024, "%s %s", cmd.Cmd_Argv(0), if cmd.Cmd_Argc() > 1 then (cmd.Cmd_Args() or "") else "")
+	end
+	-- don't send an empty forward message if the user tries "cmd" by itself
+	if not s or s == "" then
+		return
+	end
+	cmd.Cmd_ForwardStringToServer(s)
 end
 
 -- port: cmd.c Cmd_Init L1468-1478 @xonotic-v0.8.6
