@@ -1850,6 +1850,7 @@ local function Matrix4x4_ToVectors(m: any, vx: { number }, vy: { number }, vz: {
 	vz[1], vz[2], vz[3] = a[1][3], a[2][3], a[3][3]
 	t[1], t[2], t[3] = a[1][4], a[2][4], a[3][4]
 end
+svvm_cmds.Matrix4x4_ToVectors = Matrix4x4_ToVectors
 
 local function mcopy(out: any, in_: any) -- *out = *in (matrix4x4_t assignment)
 	for r = 1, 4 do

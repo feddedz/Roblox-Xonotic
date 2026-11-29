@@ -389,6 +389,37 @@ function common.InfoString_SetValue(buffer: string, bufferlength: number, key: s
 	return head .. string.sub(rest, 1, bufferlength - pos - 1) -- just remove the key from the text
 end
 
+-- port: common.c InfoString_Print L2120-2148 @xonotic-v0.8.6
+function common.InfoString_Print(buffer: string)
+	local MAX = 16384 -- char key[MAX_INPUTLINE], value[MAX_INPUTLINE]
+	local pos = 0
+	local key, value
+	while cb(buffer, pos) ~= 0 do
+		if cb(buffer, pos) ~= 92 then
+			console.Con_Printf("InfoString_Print: corrupt string\n")
+			return
+		end
+		pos += 1
+		local s = pos
+		while cb(buffer, pos) ~= 0 and cb(buffer, pos) ~= 92 do
+			pos += 1
+		end
+		key = string.sub(buffer, s + 1, s + math.min(pos - s, MAX - 1))
+		if cb(buffer, pos) ~= 92 then
+			console.Con_Printf("InfoString_Print: corrupt string\n")
+			return
+		end
+		pos += 1
+		s = pos
+		while cb(buffer, pos) ~= 0 and cb(buffer, pos) ~= 92 do
+			pos += 1
+		end
+		value = string.sub(buffer, s + 1, s + math.min(pos - s, MAX - 1))
+		-- empty value is an error case
+		console.Con_Printf("%20s %s\n", key, if value ~= "" then value else "NO VALUE")
+	end
+end
+
 local utf8lib_mod: any = nil
 
 -- COM_ToLowerString / COM_ToUpperString share one body; upper selects the direction.

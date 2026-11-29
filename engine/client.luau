@@ -131,6 +131,29 @@ function client.entity_render_New(): any
 		allowdecals = false,
 		shadertime = 0, -- double
 		framegroupblend = framegroupblends(),
+		-- the members csprogs.c CSQC_AddRenderEdict / CLVM_init_edict set
+		entitynumber = 0,
+		scale = 0, -- float
+		colormod = { 0, 0, 0 },
+		glowmod = { 0, 0, 0 },
+		userwavefunc_param = { 0, 0, 0, 0 }, -- float[Q3WAVEFUNC_USER_COUNT], C element i at [i + 1]
+		custommodellight_origin = { 0, 0, 0 },
+		custommodellight_ambient = { 0, 0, 0 },
+		custommodellight_diffuse = { 0, 0, 0 },
+		custommodellight_lightdir = { 0, 0, 0 },
+		transparent_offset = 0, -- float
+		frameblend = { -- frameblend_t[MAX_FRAMEBLENDS] (engine/model_alias.luau's { subframe, lerp })
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+			{ subframe = 0, lerp = 0 },
+		},
+		skeleton = nil, -- skeleton_t * (prvm_cmds.EdictFrameBlend's skeleton), nil = NULL
+		decalsystem = nil, -- decalsystem_t (the renderer), nil = zeroed
 	}
 end
 
@@ -251,6 +274,8 @@ local function newcls(): any
 		proquake_serverflags = 0, -- L942
 		caughtcsprogsdata = nil, -- L945
 		caughtcsprogsdatasize = 0, -- L946
+		demo_lastcsprogssize = 0, -- L844 (fs_offset_t)
+		demo_lastcsprogscrc = 0, -- L845
 	}
 end
 
@@ -311,6 +336,7 @@ function client.CL_ClearStruct(cl: any)
 	cl.idealpitch = 0 -- L1182 (float)
 	cl.sensitivityscale = 0 -- L1189 (float)
 	cl.csqc_vidvars = { drawworld = false, drawenginesbar = false, drawcrosshair = false } -- L1190
+	cl.csqc_model_precache = {} -- L1193 (struct model_s *[MAX_MODELS], C index, nil = NULL)
 	cl.csqc_wantsmousemove = false -- L1191
 	cl.csqc_paused = false -- L1192
 	cl.paused = false -- L1199
@@ -401,7 +427,9 @@ function client.CL_ClearStruct(cl: any)
 	cl.loadcsqc = false
 	cl.loadbegun = false
 	cl.loadfinished = false -- L1382
+	cl.qw_serverinfo = "" -- L1387 (char[MAX_SERVERINFO_STRING])
 	cl.qw_servercount = 0 -- L1393
+	cl.qw_teamplay = 0 -- L1396
 	cl.lastpackettime = 0 -- L1403 (double)
 	cl.moveflags = 0 -- L1406 (unsigned int)
 	-- float movevars_* (L1407-1439)
@@ -446,6 +474,10 @@ function client.CL_ClearStruct(cl: any)
 	cl.qw_deltasequence = qwd -- L1458 (unsigned int, 0-based)
 	cl.csqc_server2csqcentitynumber = {} -- L1462 (0-based, nil = 0)
 	cl.csqc_loaded = false -- L1463
+	cl.csqc_vieworigin = { 0, 0, 0 } -- L1464
+	cl.csqc_viewangles = { 0, 0, 0 } -- L1465
+	cl.csqc_vieworiginfromengine = { 0, 0, 0 } -- L1466
+	cl.csqc_viewanglesfromengine = { 0, 0, 0 } -- L1467
 	cl.csqc_printtextbuf = "" -- L1471
 	cl.world = nil -- L1474 (world_t of engine/world.luau, created by CL_SetupWorldModel)
 	cl.lastdeathorigin = { 0, 0, 0 } -- L1480

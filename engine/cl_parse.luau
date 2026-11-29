@@ -14,12 +14,13 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_parse.c; GPLv2 or later
 	CL_ParseTrailParticles, CL_ParsePointParticles, CL_ParsePointParticles1, CL_ExaminePrintString,
 	CL_NetworkTimeReceived, CL_ParseServerMessage (the NQ / DarkPlaces dispatcher: every svc_*), CL_Parse_DumpPacket,
 	CL_Parse_ErrorCleanUp, CL_Parse_Init, CL_Parse_Shutdown.
-	Also here, because cl_parse.c is their only caller so far: cl_collision.c CL_GetModelByIndex, fs.c
-	FS_StripExtension, the message reads of view.c V_ParseDamage and cl_particles.c CL_ParseParticleEffect (their
-	effect goes to the hooks), cl_screen.c SHOWLMP_decodehide / SHOWLMP_decodeshow (cl.showlmps state), and the
-	`cl.csqc_loaded == false` branches of csprogs.c CSQC_AddPrintText, CL_VM_Parse_CenterPrint,
-	CL_VM_Parse_StuffCmd, CL_VM_Parse_TempEntity, CL_VM_Event_Sound, CL_VM_UpdateIntermissionState,
-	CSQC_UpdateNetworkTimes and CSQC_ReadEntities (the CSQC VM is not ported: cl.csqc_loaded stays false).
+	Also here, because cl_parse.c is their only caller so far: fs.c FS_StripExtension, the message reads of
+	view.c V_ParseDamage and cl_particles.c CL_ParseParticleEffect (their effect goes to the hooks), cl_screen.c
+	SHOWLMP_decodehide / SHOWLMP_decodeshow (cl.showlmps state). CL_GetModelByIndex is engine/cl_collision.luau's
+	(cl_parse.CL_GetModelByIndex is the same function); the csprogs.c entry points (CSQC_AddPrintText,
+	CL_VM_Parse_CenterPrint, CL_VM_Parse_StuffCmd, CL_VM_Parse_TempEntity, CL_VM_Event_Sound,
+	CL_VM_UpdateIntermissionState, CSQC_UpdateNetworkTimes, CL_VM_UpdateDmgGlobals, CL_VM_Init,
+	CSQC_ReadEntities) are engine/csprogs.luau's.
 	Subsystems that are not ported get the parsed values through cl_parse.hooks.<C function name> (nil = log
 	`NOT YET PORTED: <name>` once); the message is always read exactly as the C reads it:
 	  sound (snd_main.c): S_StartSound_StartPosition_Flags(ent, channel, sfx, pos, fvol, attenuation, startpos,
@@ -32,15 +33,14 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_parse.c; GPLv2 or later
 	    pcount, originmins, originmaxs, velocitymins, velocitymaxs, ent, palettecolor, spawndlight,
 	    spawnparticles, tintmins, tintmaxs, fade), CL_ParticleCube(mins, maxs, dir, count, colorbase, gravity,
 	    randomvel), CL_ParticleRain(mins, maxs, dir, count, colorbase, type), CL_ParticleExplosion(org),
-	    CL_ParticleExplosion2(org, colorStart, colorLength), CL_FindNonSolidLocation(in, out, radius) (nil: out
-	    keeps in), CL_AllocLightFlash(ent, matrix, radius, red, green, blue, decay, lifetime, cubemapnum, style,
+	    CL_ParticleExplosion2(org, colorStart, colorLength), CL_AllocLightFlash(ent, matrix, radius, red, green, blue, decay, lifetime, cubemapnum, style,
 	    shadowenable, corona, coronasizescale, ambientscale, diffusescale, specularscale, flags),
 	    CL_Effect(org, modelindex, startframe, framecount, framerate), palette_rgb(index) -> { r, g, b };
 	  view / screen / render (view.c, cl_screen.c, r_sky.c ...): V_ParseDamage(armor, blood, from),
 	    SCR_CenterPrint(msg), SCR_BeginLoadingPlaque(startup), SCR_PushLoadingScreen(redraw, msg, prog),
 	    SCR_PopLoadingScreen(redraw), R_SetSkyBox(name), R_Modules_NewMap(), CL_VideoStop(), Con_ClearNotify(),
 	    CDAudio_Play(track, looping) / CDAudio_Pause() / CDAudio_Resume();
-	  others: CL_VM_Init() (csprogs.c), CL_Locs_Reload_f(), MR_NewMap() (menu), World_Start(world) /
+	  others: CL_Locs_Reload_f(), MR_NewMap() (menu), World_Start(world) /
 	    World_Physics_Frame(world, frametime, gravity) (world.c ODE), Collision_Cache_Reset(flag),
 	    CL_IPLog_Add(address, name, checkexisting, addtofile), CL_NextDemo(), CL_WriteDemoMessage(msg),
 	    Curl_Have_forthismap() -> boolean (nil: false), Curl_Register_predownload(), Sys_AllowProfiling(on).
@@ -50,16 +50,18 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_parse.c; GPLv2 or later
 	message ends there (as a Host_Error longjmp would leave it) and `NOT YET PORTED: protocol.<name>` is logged once.
 	This module sets protocol.clhooks (CL_ExpandEntities, CL_MoveLerpEntityStates, CL_NewFrameReceived,
 	CL_GetModelByIndex). svc_csqcentities: C's CSQC_ReadEntities with cl.csqc_loaded false is
-	Host_Error("CSQC_ReadEntities: CSQC is not loaded"): the parse of the message ends there (the longjmp); the
-	disconnect of Host_Error is not done because the cause is the unported CSQC VM (CL_VM_Init would have loaded
-	csprogs.dat or disconnected), and `NOT YET PORTED: CSQC_ReadEntities` is logged once. The same holds for an
-	svc_temp_entity type CL_ParseTempEntity does not know (the game's temp entities, read by CSQC_Parse_TempEntity
-	when the VM is loaded): C's Host_Error("CL_ParseTempEntity: bad type") ends the parse of the message.
+	Host_Error("CSQC_ReadEntities: CSQC is not loaded"): here the parse of the message ends there (the longjmp)
+	without the disconnect of Host_Error, and `NOT YET PORTED: CSQC_ReadEntities` is logged once (a client without
+	csprogs, e.g. the unit tests); with the VM loaded it is csprogs.CSQC_ReadEntities. The same holds for an
+	svc_temp_entity type CL_ParseTempEntity does not know while no csprogs is loaded (the game's temp entities are
+	read by CSQC_Parse_TempEntity when the VM is loaded): C's Host_Error("CL_ParseTempEntity: bad type") ends the
+	parse of the message.
 	Host_Error raises a Luau error "Host_Error: <text>" (the C error path).
 	NOT PORTED: the QuakeWorld protocol (QW_CL_* , the QW branches of CL_ParseServerMessage / CL_ParseServerInfo /
 	CL_ParseTempEntity / CL_ParseStartSoundPacket: logged NOT YET PORTED, the message parse ends),
 	CL_ParseEntityLump (fog / sky: the renderer), CL_IPLog_Load / CL_IPLog_List_f, the cl_autodemo recording.
 ]]
+local cl_collision = require("./cl_collision")
 local client = require("./client")
 local cmd = require("./cmd")
 local common = require("./common")
@@ -433,25 +435,14 @@ local function reg(var: string)
 	error("cl_parse: no cvar_t " .. var, 0)
 end
 
--- port: cl_collision.c CL_GetModelByIndex L86-102 @xonotic-v0.8.6
-function cl_parse.CL_GetModelByIndex(modelindex: number): any
-	local cl = client.cl
-	if modelindex == 0 then
-		return nil
-	end
-	if modelindex < 0 then
-		modelindex = -(modelindex + 1)
-		if modelindex < MAX_MODELS then
-			return (cl.csqc_model_precache or {})[modelindex]
-		end
-	else
-		if modelindex < MAX_MODELS then
-			return cl.model_precache[modelindex]
-		end
-	end
-	return nil
-end
+-- cl_collision.c CL_GetModelByIndex (engine/cl_collision.luau)
+cl_parse.CL_GetModelByIndex = cl_collision.CL_GetModelByIndex
 local CL_GetModelByIndex = cl_parse.CL_GetModelByIndex
+
+-- engine/csprogs.luau (it requires modules that require this one), resolved on first use
+local function CSPROGS(): any
+	return lazy("csprogs")
+end
 
 -- port: fs.c FS_StripExtension L3421-3443 @xonotic-v0.8.6 (returns out)
 local function FS_StripExtension(input: string, size_out: number): string
@@ -478,73 +469,27 @@ local function FS_StripExtension(input: string, size_out: number): string
 	return string.sub(input, 1, if last then last else n)
 end
 
--- the cl.csqc_loaded == false branches of the csprogs.c entry points (the CSQC VM is not ported)
+-- the csprogs.c entry points (engine/csprogs.luau)
 local function CSQC_AddPrintText(msg: string)
-	if not client.cl.csqc_loaded then
-		Con_Print(msg)
-		return
-	end
-	hook("CSQC_AddPrintText", "csprogs.c", msg)
+	CSPROGS().CSQC_AddPrintText(msg)
 end
 local function CL_VM_Parse_CenterPrint(msg: string)
-	if not client.cl.csqc_loaded then
-		hook("SCR_CenterPrint", "cl_screen.c", msg)
-		return
-	end
-	hook("CL_VM_Parse_CenterPrint", "csprogs.c", msg)
+	CSPROGS().CL_VM_Parse_CenterPrint(msg)
 end
--- port: csprogs.c CL_VM_Parse_StuffCmd L550-629 @xonotic-v0.8.6 (the !cl.csqc_loaded paths)
 local function CL_VM_Parse_StuffCmd(msg: string)
-	if string.sub(msg, 1, 4) == "csqc" then
-		-- if this is setting a csqc variable, deprotect csqc_progcrc
-		-- temporarily so that it can be set by the cvar command,
-		-- and then reprotect it afterwards
-		local csqc_progcrc, csqc_progsize = CV("csqc_progcrc"), CV("csqc_progsize")
-		local crcflags = csqc_progcrc.flags
-		local sizeflags = csqc_progcrc.flags -- engine quirk kept: csqc_progcrc's flags, not csqc_progsize's
-		csqc_progcrc.flags = band(csqc_progcrc.flags, bit32.bnot(CVAR_READONLY))
-		csqc_progsize.flags = band(csqc_progsize.flags, bit32.bnot(CVAR_READONLY))
-		cmd.Cmd_ExecuteString(msg, cmd.src_command, true)
-		csqc_progcrc.flags = crcflags
-		csqc_progsize.flags = sizeflags
-		return
-	end
-
-	if client.cls.demoplayback then
-		if string.sub(msg, 1, 55) == "curl --clear_autodownload\ncurl --pak --forthismap --as " then
-			notPorted("CL_VM_Parse_StuffCmd demo map download hack (csprogs.c L572-609)")
-			return
-		end
-	end
-
-	if not client.cl.csqc_loaded then
-		cmd.Cbuf_AddText(msg)
-		return
-	end
-	hook("CL_VM_Parse_StuffCmd", "csprogs.c", msg)
+	CSPROGS().CL_VM_Parse_StuffCmd(msg)
 end
 local function CL_VM_Parse_TempEntity(): boolean
-	if not client.cl.csqc_loaded then
-		return false
-	end
-	return hook("CL_VM_Parse_TempEntity", "csprogs.c") == true
+	return CSPROGS().CL_VM_Parse_TempEntity()
 end
 local function CL_VM_Event_Sound(...: any): boolean
-	if client.cl.csqc_loaded then
-		return hook("CL_VM_Event_Sound", "csprogs.c", ...) == true
-	end
-	return false
+	return CSPROGS().CL_VM_Event_Sound(...)
 end
 local function CL_VM_UpdateIntermissionState(intermission: number)
-	if client.cl.csqc_loaded then
-		hook("CL_VM_UpdateIntermissionState", "csprogs.c", intermission)
-	end
+	CSPROGS().CL_VM_UpdateIntermissionState(intermission)
 end
 local function CSQC_UpdateNetworkTimes(newtime: number, oldtime: number)
-	if not client.cl.csqc_loaded then
-		return
-	end
-	hook("CSQC_UpdateNetworkTimes", "csprogs.c", newtime, oldtime)
+	CSPROGS().CSQC_UpdateNetworkTimes(newtime, oldtime)
 end
 
 --[[
@@ -782,7 +727,7 @@ local function CL_SetupWorldModel()
 	if cl.loadcsqc then
 		cl.loadcsqc = false
 
-		hook("CL_VM_Init", "csprogs.c, the CSQC VM")
+		CSPROGS().CL_VM_Init()
 	end
 end
 
@@ -2083,7 +2028,7 @@ end
 
 -- the effect calls of CL_ParseTempEntity
 local function CL_FindNonSolidLocation(pos: { number }, radius: number)
-	hook("CL_FindNonSolidLocation", "cl_collision.c", pos, pos, radius)
+	cl_collision.CL_FindNonSolidLocation(pos, pos, radius)
 end
 local function CL_ParticleEffect(...: any)
 	hook("CL_ParticleEffect", "cl_particles.c", ...)
@@ -2561,10 +2506,8 @@ local function V_ParseDamage()
 	blood = MSG_ReadByte(m)
 	MSG_ReadVector(m, from, client.cls.protocol)
 
-	-- Send the Dmg Globals to CSQC (CL_VM_UpdateDmgGlobals: nothing without a loaded csqc)
-	if client.cl.csqc_loaded then
-		hook("CL_VM_UpdateDmgGlobals", "csprogs.c", blood, armor, from)
-	end
+	-- Send the Dmg Globals to CSQC
+	CSPROGS().CL_VM_UpdateDmgGlobals(blood, armor, from)
 	hook("V_ParseDamage", "view.c", armor, blood, from)
 end
 
@@ -3312,7 +3255,7 @@ function cl_parse.CL_ParseServerMessage()
 				)
 				return
 			end
-			hook("CSQC_ReadEntities", "csprogs.c")
+			CSPROGS().CSQC_ReadEntities()
 		elseif c == svc_downloaddata then
 			CL_ParseDownload()
 		elseif c == svc_trailparticles then

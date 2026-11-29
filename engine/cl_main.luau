@@ -10,8 +10,7 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_main.c; GPLv2 or later,
 	engine/cl_parse.luau, the cvars). The `connect` / `reconnect` commands (host_cmd.c Host_Connect_f /
 	Host_Reconnect_f) are engine/host_cmd.luau's; `disconnect` is CL_Disconnect_f here (host_cmd.PORTED).
 	State: engine/client.luau (cls, cl). The functions other C files provide and that are not ported are reached
-	through cl_main.hooks.<C name> (nil = log `NOT YET PORTED: <name>` once): CL_VM_ShutDown (csprogs.c),
-	S_StopAllSounds (snd_main.c), R_ResetSkyBox (r_sky.c), CL_UpdateRenderEntity (cl_main.c, renderer),
+	through cl_main.hooks.<C name> (nil = log `NOT YET PORTED: <name>` once): S_StopAllSounds (snd_main.c), R_ResetSkyBox (r_sky.c), CL_UpdateRenderEntity (cl_main.c, renderer),
 	IN_BestWeapon_ResetData (cl_input.c bestweapon data), CL_Screen_NewMap (cl_screen.c), CL_StopPlayback /
 	CL_Stop_f (cl_demo.c), M_Update_Return_Reason (menu.c), Curl_Clear_forthismap (libcurl.c),
 	Host_ShutdownServer (host.c), Sys_AllowProfiling (sys).
@@ -319,7 +318,7 @@ function cl_main.CL_ClearState()
 	local defaultstate = protocol.defaultstate
 	local EntityState_Copy = protocol.EntityState_Copy
 
-	hook("CL_VM_ShutDown", "csprogs.c")
+	lazy("csprogs").CL_VM_ShutDown()
 
 	-- wipe the entire cl structure
 	-- Mem_EmptyPool(cls.levelmempool) (no pools)
@@ -579,7 +578,7 @@ function cl_main.CL_Disconnect()
 
 	cvar.Cvar_SetValueQuick(CV("csqc_progcrc"), -1)
 	cvar.Cvar_SetValueQuick(CV("csqc_progsize"), -1)
-	hook("CL_VM_ShutDown", "csprogs.c")
+	lazy("csprogs").CL_VM_ShutDown()
 	-- stop sounds (especially looping!)
 	hook("S_StopAllSounds", "snd_main.c")
 
