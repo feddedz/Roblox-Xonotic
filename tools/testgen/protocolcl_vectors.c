@@ -345,7 +345,11 @@ static void pc_report(int err)
 	for (e = 0; e < cl.num_entities; e++)
 	{
 		entity_t *ent = cl.entities + e;
-		if (e < pc_shn && pc_same(&ent->state_current, &pc_shcur[e]) && pc_same(&ent->state_previous, &pc_shprev[e]) && cl.entities_active[e] == pc_shactive[e] && cl.isquakeentity[e] == pc_shquake[e])
+		// entities past the previous num_entities are compared with a fresh one (defaultstate, inactive)
+		const entity_state_t *rc = e < pc_shn ? &pc_shcur[e] : &defaultstate;
+		const entity_state_t *rp = e < pc_shn ? &pc_shprev[e] : &defaultstate;
+		int ra = e < pc_shn ? pc_shactive[e] : 0, rq = e < pc_shn ? pc_shquake[e] : 0;
+		if (pc_same(&ent->state_current, rc) && pc_same(&ent->state_previous, rp) && cl.entities_active[e] == ra && cl.isquakeentity[e] == rq)
 			continue;
 		printf("OE\t%d\t%d\t%d", e, cl.entities_active[e], cl.isquakeentity[e]);
 		printf("%s", pc_text(&ent->state_current));
@@ -889,7 +893,8 @@ static void pc_randframes(int nframes, protocolversion_t protocol, int maxent, i
 		n = (int)(pc_rnd() % 12);
 		for (k = 0; k < n; k++)
 		{
-			int e = pc_chance(90) ? 1 + (int)(pc_rnd() % (unsigned)maxent) : (int)(pc_rnd() % 32768);
+			// (far entity numbers only near the end of a run: they make num_entities large for the rest of it)
+			int e = (fr < nframes - 3 || pc_chance(90)) ? 1 + (int)(pc_rnd() % (unsigned)maxent) : (int)(pc_rnd() % 32768);
 			if (pc_chance(3))
 				e = 0;
 			if (pc_chance(15))
@@ -1040,7 +1045,8 @@ static void pc_quake(protocolversion_t protocol, int nframes, int maxent, int fu
 				if (bits & U_EXTEND2)
 					MSG_WriteByte(&pc_msg, (bits >> 24) & 0xFF);
 			}
-			e = pc_chance(92) ? 1 + (int)(pc_rnd() % (unsigned)maxent) : (pc_chance(40) ? 0 : (int)(pc_rnd() % 65536));
+			// (0, and far entity numbers only in the last frame: they make num_entities large for the rest of the run)
+			e = pc_chance(95) ? 1 + (int)(pc_rnd() % (unsigned)maxent) : ((fr < nframes - 1 || pc_chance(40)) ? 0 : (int)(pc_rnd() % 65536));
 			if (bits & U_LONGENTITY)
 				MSG_WriteShort(&pc_msg, e);
 			else
