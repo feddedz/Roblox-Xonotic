@@ -552,3 +552,27 @@ tests/integration/cl_signon.test.luau.
   left in the set (my decision: a transparent image looked harmless). That was the mistake. All 9 are now
   held in alpha-merge-review.tsv (4 of them were already uploaded and approved).
 - Not done: the remaining 773 base images; the merged-id table (texture_merged.luau) is still empty.- Later the same day the owner said to upload the rest: a local scan held 3 more blank-looking images (a 1x1 and two flat single-colour squares), then 770 images went up in 8 gated batches, all Approved. Totals: 1,470 merged uploads, 1,469 Approved, 1 Rejected. texture_merged.luau regenerated.
+
+---
+
+# Part 12 — M5-PREDICT (2026-12-01)
+
+## Done (Helper J)
+- engine/cl_input.luau: cl_clientmovement_state_t, CL_ClientMovement_Unstick, UpdateStatus, Move,
+  Physics_Swim, CL_IsMoveInDirection, CL_GeomLerp, Physics_CPM_PM_Aircontrol, AdjustAirAccelQW, PM_Accelerate,
+  PM_AirAccelerate, Physics_Walk, PlayerMove, PlayerMove_Frame, Replay. Both NOT YET PORTED hooks are gone.
+- **C reference:** tools/testgen/clmove_vectors.c builds the real cl_input.c + cl_collision.c + collision
+  code against a synthetic Q3BSP world (floor, walls, stairs, slopes, low ceiling, water / slime / lava,
+  one network player) → tests/vectors/clmove.tsv. `clmove_ref: 4112 states, 13040 steps, 240 replays,
+  0 mismatches` with Xonotic, CPMA, Warsow, Quake and random physics settings. Matched on the first run; three
+  deliberately added extra roundings produced 629 mismatches, so the test does catch float errors.
+- In real Xonotic the engine's replay is off (CSQC sets cl_movement_replay 0 and predicts the player with
+  its own code through the runplayerphysics builtin = CL_ClientMovement_PlayerMove_Frame, now real). The play
+  test forces one measured Replay per frame: prediction stays within one frame of movement of the server.
+- Fixed on the way (found by the helper, fixed by Quartz): CL_AdjustAngles used the old 16-bit ANGLEMOD;
+  0.8.6's mathlib.h L84 is `a - 360.0 * floor(a / 360.0)`.
+
+## Problems
+- The play test's predicted-vs-server comparison is about one frame of travel off while moving (measurement
+  window, not physics): the bit-exact proof is clmove_ref. C quirks kept (water jump can never trigger with
+  a zero hit mask; Unstick always uses the crouch box; ...): listed in the code comments.
