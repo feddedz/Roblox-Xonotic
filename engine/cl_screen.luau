@@ -16,7 +16,7 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_screen.c; GPLv2 or late
 	SCR_DrawPause, SHOWLMP_drawall, SCR_CheckDrawCenterString, SCR_DrawNetGraph, MR_Draw (menu), CL_DrawVideo,
 	R_Shadow_EditLights_DrawSelectedLightProperties, SCR_DrawConsole, SCR_DrawBrand, SCR_DrawInfobar,
 	SCR_DrawTouchscreenOverlay, R_TimeReport_EndFrame (r_speeds display), SCR_SetUpToDrawConsole, SCR_CaptureVideo,
-	SCR_ScreenShot (timedemo screenshots), VID_SetMouse. The GL calls are render.backend hooks: R_FrameData_NewFrame,
+	SCR_ScreenShot (timedemo screenshots). VID_SetMouse is engine/vid_shared.luau's. The GL calls are render.backend hooks: R_FrameData_NewFrame,
 	R_BufferData_NewFrame, R_HDR_UpdateIrisAdaptation(point), R_ClearScreen(fogcolor), R_Mesh_Start, R_Mesh_Finish,
 	VID_Finish (the qglDrawBuffer / dither / stipple / viewport / scissor state is the backend's).
 	NOT YET PORTED here (not the frame path): the centerprint, net graph, loading screen, console drawing,
@@ -781,9 +781,9 @@ local function SCR_DrawScreen()
 	end
 
 	-- draw 2D stuff
-	local cl_input = lazy("cl_input")
-	if cl_screen.scr_con_current == 0 and band(cl_input.key_consoleactive, KEY_CONSOLEACTIVE_FORCED) == 0 then
-		if (cl_input.key_dest == key_game or cl_input.key_dest == key_message) and cvval("r_letterbox", 0) == 0 then
+	local keys = lazy("keys")
+	if cl_screen.scr_con_current == 0 and band(keys.key_consoleactive, KEY_CONSOLEACTIVE_FORCED) == 0 then
+		if (keys.key_dest == key_game or keys.key_dest == key_message) and cvval("r_letterbox", 0) == 0 then
 			hook("Con_DrawNotify", "console.c") -- only draw notify in game
 		end
 	end
@@ -1043,8 +1043,34 @@ function cl_screen.CL_UpdateScreen()
 		hook("SCR_CaptureVideo", "cl_screen.c video capture")
 	end
 
-	-- qglFlush; VID_SetMouse (the platform's input)
-	hook("VID_SetMouse", "vid_*.c")
+	-- (qglFlush: the backend's)
+	do
+		local keys = lazy("keys")
+		local vid_shared = lazy("vid_shared")
+		local VID_SetMouse = vid_shared.VID_SetMouse
+		local fullscreen = render.vid.fullscreen
+		local vid_mouse, vid_touchscreen = cvint("vid_mouse", 1) ~= 0, cvint("vid_touchscreen", 0) ~= 0
+		local in_client_mouse = vid_shared.in_client_mouse
+		if not lazy("host").vid_activewindow then
+			VID_SetMouse(false, false, false)
+		elseif keys.key_consoleactive ~= 0 then
+			VID_SetMouse(fullscreen, false, false)
+		elseif keys.key_dest == keys.key_menu_grabbed then
+			VID_SetMouse(true, vid_mouse and not in_client_mouse and not vid_touchscreen, not vid_touchscreen)
+		elseif keys.key_dest == keys.key_menu then
+			VID_SetMouse(fullscreen, vid_mouse and not in_client_mouse and not vid_touchscreen, not vid_touchscreen)
+		else
+			VID_SetMouse(
+				fullscreen,
+				vid_mouse
+					and not cl.csqc_wantsmousemove
+					and cvint("cl_prydoncursor", 0) <= 0
+					and (not cls.demoplayback or cvint("cl_demo_mousegrab", 0) ~= 0)
+					and not vid_touchscreen,
+				not vid_touchscreen
+			)
+		end
+	end
 
 	render.callbackend("VID_Finish")
 end
