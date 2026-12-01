@@ -52,7 +52,27 @@ MERGED = ROOT / "work/textures/merged"
 ALPHA_MANIFEST = ROOT / "assets/manifest/alpha-merge.tsv"
 
 
-def alpha_merge_todo(done, manifest=None, roles="all"):
+ALPHA_REVIEW = ROOT / "assets/manifest/alpha-merge-review.tsv"
+
+
+def merged_review_held(path=None):
+    """vpath -> verdict of every merged image whose own review (alpha-merge-review.tsv: columns n, page, tile,
+    vpath, flags, verdict, ...) is not "ok" (hold / fix-needed). No review file = nothing may be uploaded: the
+    merged images must have been looked at as merged images, not only through their sources."""
+    path = path or ALPHA_REVIEW
+    if not path.exists():
+        raise SystemExit(f"{path.name} is missing: review the merged images first (tools/textures/merge_review.py)")
+    held = {}
+    for l in path.read_text(encoding="utf-8").splitlines():
+        if not l or l.startswith("#"):
+            continue
+        f = l.split("\t")
+        if len(f) >= 6 and f[5] != "ok":
+            held[f[3]] = f[5]
+    return held
+
+
+def alpha_merge_todo(done, manifest=None, roles="all", merged_review=None):
     """--set alpha-merge (M1-TEX-ALPHA, Q-016): the merged RGBA PNGs of tools/textures/merge_alpha.py that
     assets/manifest/alpha-merge.tsv marks upload = yes (non-trivial alpha, one per identical PNG, both sources in the
     owner's review indexes). Same row shape as the texture set: (vpath, key sha256, file, tier). The review rules of
@@ -62,12 +82,18 @@ def alpha_merge_todo(done, manifest=None, roles="all"):
     lines = manifest.read_text(encoding="utf-8").splitlines()
     cols = lines[0].lstrip("# ").split("   ")[0].split("\t")
     want = None if roles == "all" else set(roles.split(","))
+    held = merged_review_held() if merged_review is None else merged_review
     todo, refused, seen = [], [], set()
-    for l in lines[1:]:
-        if not l or l.startswith("#"):
-            continue
-        r = dict(zip(cols, l.split("\t")))
+    rows = [dict(zip(cols, l.split("\t"))) for l in lines[1:] if l and not l.startswith("#")]
+    # a held image's pixels are held under every name: identical merged PNGs share its verdict
+    heldkeys = {r["merged_sha256"]: held[r["base"]] for r in rows if r["base"] in held}
+    for r in rows:
         if r["upload"] != "yes" or (want is not None and r["role"] not in want):
+            continue
+        if r["base"] in held or r["merged_sha256"] in heldkeys:
+            # the review of the MERGED image itself (assets/manifest/alpha-merge-review.tsv) did not say ok
+            verdict = held.get(r["base"]) or heldkeys[r["merged_sha256"]]
+            refused.append((r["base"], "merged image: " + verdict, r["roblox_state"]))
             continue
         if r["review"] != "reviewed" or "Rejected" in r["roblox_state"]:
             refused.append((r["base"], r["review"], r["roblox_state"]))
