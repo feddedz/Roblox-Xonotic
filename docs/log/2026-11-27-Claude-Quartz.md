@@ -376,3 +376,32 @@ tests/integration/cl_signon.test.luau.
 3. The client in Play mode through platform/net (server and client DataModels; client-side data delivery).
 4. Sound (snd_main.c + platform/sound), particles, prediction (CL_ClientMovement_Replay).
 5. Place size / memory: denser encoding than base64 modules, release files after load.
+---
+
+# Part 7 — M5-INPUT (2026-12-01)
+
+## Done
+- **Studio run of the client view: not possible this night.** A new Studio process stops at
+  `RBX::Studio::LoginDialog` (seen in %LOCALAPPDATA%\Roblox\logs\*_Studio_*_last.log): the owner must sign in.
+  A window titled only "Roblox Studio" that never appears in the Studio MCP list = stuck on a dialog.
+- **engine/keys.luau** (Helper D): all of keys.c in C order (key names checked against the C table, bind maps,
+  every bind command, Key_Event routing for game / console / message / menu, edit and chat lines, history).
+  `keys.key_dest` / `key_consoleactive` are the owners (cl_input aliases them). Unported callees are
+  `keys.hooks` (console toggle / completion, clipboard, menu key event, CL_Video_KeyEvent).
+- **engine/cl_input.luau:** KeyDown / KeyUp, every IN_*Down / Up, impulse, the bestweapon table.
+  **engine/vid_shared.luau:** VID_Shared_Init cvars, VID_SetMouse, IN_Move (mouse → view angles), joystick
+  logic over a state table; device calls on `vid_shared.backend`. cl_screen uses C's mouse-grab rules.
+- **platform/input:** `input.install(env)`: 118 KeyCodes → K_* as vid_sdl.c's MapKey, mouse buttons / wheel,
+  relative motion while grabbed, key auto-repeat, typed text through a TextBox (G-064). Touch / gamepad NOT
+  YET PORTED.
+- Init order: `host.Host_Init_Dedicated({ client = true })` runs VID_Shared_Init + Key_Init before the configs,
+  as C's Host_Init does, so `bind` lines of the configs create real bindings (w / s / a / d, SPACE, MOUSE1 → +fire).
+- **tests/integration/cl_play_input.test.luau** (only Key_Event and mouse deltas drive the client): +forward
+  for 60 frames moves the player 720.7 units (682.9 along its yaw), the mouse turns it 89.962 of 90 degrees and
+  the server's v_angle follows, +jump lifts it from z 152.0 to 194.3.
+
+## Problems / dead ends
+- **BUG-NOWEAPON:** +attack reaches the server (button0 set in 40 of 40 frames) but nothing fires: the
+  player's `weapon` field is 0. Bots do get weapons. Suspects: the replicated client cvars (sendcvar /
+  sentcvar: cl_weaponpriority ...), a client command still stubbed, the spawn path of a real client.
+- Roblox reserved keys are undocumented (does Escape reach InputBegan?): to check in Studio.

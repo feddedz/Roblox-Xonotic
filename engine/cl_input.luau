@@ -3,22 +3,23 @@
 Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_input.c; GPLv2 or later, see engine/cvar.luau)
 ]]
 --[[
-	Port of cl_input.c @xonotic-v0.8.6, the part the connection needs: the button states (kbutton_t) and
-	in_impulse CL_SendMove reads, CL_KeyState, the cvars, CL_AdjustAngles, CL_Input, CL_UpdatePrydonCursor (the
-	cursor part; the view / trace part through a hook), CL_UpdateMoveVars, CL_NewFrameReceived, CL_SendMove
-	(every NQ / DarkPlaces layout, the DP7 one with its repeated moves, sequence / ack handling, cl.movecmd history,
-	the cl_netfps / cl_netimmediatebuttons / NetConn_CanSend rate limits, clc_ackframe, clc_ackdownloaddata) and
-	CL_InitInput.
-	Input: the platform (platform/input) sets the kbutton_t states (cl_input.in_forward.state etc., the C bit
-	layout: bit 0 down, bit 1 impulse down, bit 2 impulse up), cl_input.in_impulse, the mouse globals of
-	vid_shared.c (cl_input.in_mouse_x / in_mouse_y / in_windowmouse_x / in_windowmouse_y, vid_width /
-	vid_height, vid_conwidth / vid_conheight) and keys.c's key_dest / key_consoleactive, and fills cl_input.hooks
-	(nil = log NOT YET PORTED once): IN_Move (vid_*.c: mouse / joystick move), V_StopPitchDrift / V_StartPitchDrift
-	(view.c), CL_VM_InputEvent (csprogs.c), CL_UpdatePrydonCursor_View (the r_refdef.view matrix / frustum and
-	CL_SelectTraceLine part of CL_UpdatePrydonCursor, given cl.cmd). With no hooks and no key states the command
-	is zero movement.
-	NOT YET PORTED (hooks, log when reached): the key button console commands (+forward, impulse, ...: KeyDown,
-	KeyUp, IN_*Down / IN_*Up, IN_Impulse, registered as stubs), IN_BestWeapon_* / IN_CycleWeapon,
+	Port of cl_input.c @xonotic-v0.8.6, the part the connection needs: the button states (kbutton_t), the key
+	button console commands (KeyDown / KeyUp with the two-key tracking, every IN_*Down / IN_*Up, IN_Impulse),
+	the bestweapon table (in_bestweapon_info, IN_BestWeapon_Register / _ResetData / _Register_f, IN_BestWeapon;
+	IN_CycleWeapon is `#if 0` in C: ported, not registered), in_impulse, CL_KeyState, the cvars,
+	CL_AdjustAngles, CL_Input, CL_UpdatePrydonCursor (the cursor part; the view / trace part through a hook),
+	CL_UpdateMoveVars, CL_NewFrameReceived, CL_SendMove (every NQ / DarkPlaces layout, the DP7 one with its
+	repeated moves, sequence / ack handling, cl.movecmd history, the cl_netfps / cl_netimmediatebuttons /
+	NetConn_CanSend rate limits, clc_ackframe, clc_ackdownloaddata) and CL_InitInput.
+	Input: keys.c (engine/keys.luau) runs the bound commands (+forward 119, ...); IN_Move is engine/vid_shared.luau's
+	(the vid_sdl.c logic over the platform's mouse / joystick). The mouse globals of vid_shared.c live here
+	(cl_input.in_mouse_x / in_mouse_y / in_windowmouse_x / in_windowmouse_y; vid_width / vid_height,
+	vid_conwidth / vid_conheight). keys.c's key_dest / key_consoleactive are engine/keys.luau's: cl_input.key_dest /
+	cl_input.key_consoleactive read and write them there (a metatable, for the modules that use these names).
+	cl_input.hooks (nil = log NOT YET PORTED once): V_StopPitchDrift / V_StartPitchDrift (view.c), CL_VM_InputEvent
+	(csprogs.c), CL_UpdatePrydonCursor_View (the r_refdef.view matrix / frustum and CL_SelectTraceLine part of
+	CL_UpdatePrydonCursor, given cl.cmd).
+	NOT YET PORTED (hooks, log when reached):
 	CL_ClientMovement_* prediction (CL_ClientMovement_Unstick / UpdateStatus / Move / Physics_* / PlayerMove /
 	PlayerMove_Frame / Replay: cl_input.CL_ClientMovement_Replay calls hooks.CL_ClientMovement_Replay),
 	CL_RotateMoves (VM_CL_RotateMoves, csqc), QW_MSG_WriteDeltaUsercmd and the QuakeWorld branch of CL_SendMove,
@@ -30,6 +31,7 @@ local common = require("./common")
 local console = require("./console")
 local cvar = require("./cvar")
 local cmd = require("./cmd")
+local keys = require("./keys")
 local libc = require("./_port/libc")
 local netconn = require("./netconn")
 local prvm_edict = require("./prvm_edict")
@@ -127,12 +129,338 @@ end
 
 cl_input.in_impulse = 0 -- int in_impulse (L61)
 
--- vid_shared.c / keys.c globals the input code reads (set by the platform)
+-- vid_shared.c globals the input code reads (set by IN_Move, engine/vid_shared.luau)
 cl_input.in_mouse_x, cl_input.in_mouse_y = 0, 0 -- float in_mouse_x, in_mouse_y
 cl_input.in_windowmouse_x, cl_input.in_windowmouse_y = 0, 0 -- float in_windowmouse_x, in_windowmouse_y
 cl_input.vid_width, cl_input.vid_height = 0, 0 -- vid.width, vid.height
-cl_input.key_dest = key_game -- keydest_t key_dest (keys.c L37)
-cl_input.key_consoleactive = 0 -- int key_consoleactive (keys.c L38)
+-- keys.c's key_dest / key_consoleactive: engine/keys.luau's (cl_input.key_dest forwards there, see the end)
+
+-- the kbutton_t of a button by its C variable name (cl_input.<name>: reset_state replaces the tables)
+local function KB(name: string): any
+	return (cl_input :: any)[name]
+end
+
+-- port: cl_input.c KeyDown L65-92 @xonotic-v0.8.6
+local function KeyDown(b: any)
+	local k
+	local c
+
+	c = cmd.Cmd_Argv(1)
+	if c ~= "" then
+		k = libc.atoi(c)
+	else
+		k = -1 -- typed manually at the console for continuous down
+	end
+
+	if k == b.down[1] or k == b.down[2] then
+		return -- repeating key
+	end
+
+	if b.down[1] == 0 then
+		b.down[1] = k
+	elseif b.down[2] == 0 then
+		b.down[2] = k
+	else
+		console.Con_Print("Three keys down for a button!\n")
+		return
+	end
+
+	if band(b.state, 1) ~= 0 then
+		return -- still down
+	end
+	b.state = bor(b.state, 1 + 2) -- down + impulse down
+end
+
+-- port: cl_input.c KeyUp L94-122 @xonotic-v0.8.6
+local function KeyUp(b: any)
+	local k
+	local c
+
+	c = cmd.Cmd_Argv(1)
+	if c ~= "" then
+		k = libc.atoi(c)
+	else -- typed manually at the console, assume for unsticking, so clear all
+		b.down[1], b.down[2] = 0, 0
+		b.state = 4 -- impulse up
+		return
+	end
+
+	if b.down[1] == k then
+		b.down[1] = 0
+	elseif b.down[2] == k then
+		b.down[2] = 0
+	else
+		return -- key up without coresponding down (menu pass through)
+	end
+	if b.down[1] ~= 0 or b.down[2] ~= 0 then
+		return -- some other key is still holding it down
+	end
+
+	if band(b.state, 1) == 0 then
+		return -- still up (this should not happen)
+	end
+	b.state = band(b.state, bnot(1)) -- now up
+	b.state = bor(b.state, 4) -- impulse up
+end
+cl_input.KeyDown, cl_input.KeyUp = KeyDown, KeyUp
+
+-- port: cl_input.c L124 IN_KLookDown (a one-line C function) @xonotic-v0.8.6
+local function IN_KLookDown()
+	KeyDown(KB("in_klook"))
+end
+-- port: cl_input.c L125 IN_KLookUp (a one-line C function) @xonotic-v0.8.6
+local function IN_KLookUp()
+	KeyUp(KB("in_klook"))
+end
+-- port: cl_input.c L126 IN_MLookDown (a one-line C function) @xonotic-v0.8.6
+local function IN_MLookDown()
+	KeyDown(KB("in_mlook"))
+end
+-- port: cl_input.c IN_MLookUp L127-132 @xonotic-v0.8.6
+local function IN_MLookUp()
+	KeyUp(KB("in_mlook"))
+	if band(KB("in_mlook").state, 1) == 0 and CV("lookspring").value ~= 0 then
+		hook("V_StartPitchDrift", "view.c")
+	end
+end
+-- the IN_*Down / IN_*Up pairs of cl_input.c L133-197 (one KeyDown / KeyUp each): { C down name, C up name,
+-- kbutton_t }
+local BUTTONFUNCS = {
+	{ "IN_UpDown", "IN_UpUp", "in_up" },
+	{ "IN_DownDown", "IN_DownUp", "in_down" },
+	{ "IN_LeftDown", "IN_LeftUp", "in_left" },
+	{ "IN_RightDown", "IN_RightUp", "in_right" },
+	{ "IN_ForwardDown", "IN_ForwardUp", "in_forward" },
+	{ "IN_BackDown", "IN_BackUp", "in_back" },
+	{ "IN_LookupDown", "IN_LookupUp", "in_lookup" },
+	{ "IN_LookdownDown", "IN_LookdownUp", "in_lookdown" },
+	{ "IN_MoveleftDown", "IN_MoveleftUp", "in_moveleft" },
+	{ "IN_MoverightDown", "IN_MoverightUp", "in_moveright" },
+	{ "IN_SpeedDown", "IN_SpeedUp", "in_speed" },
+	{ "IN_StrafeDown", "IN_StrafeUp", "in_strafe" },
+	{ "IN_AttackDown", "IN_AttackUp", "in_attack" },
+	{ "IN_UseDown", "IN_UseUp", "in_use" },
+	{ "IN_Button3Down", "IN_Button3Up", "in_button3" },
+	{ "IN_Button4Down", "IN_Button4Up", "in_button4" },
+	{ "IN_Button5Down", "IN_Button5Up", "in_button5" },
+	{ "IN_Button6Down", "IN_Button6Up", "in_button6" },
+	{ "IN_Button7Down", "IN_Button7Up", "in_button7" },
+	{ "IN_Button8Down", "IN_Button8Up", "in_button8" },
+	{ "IN_Button9Down", "IN_Button9Up", "in_button9" },
+	{ "IN_Button10Down", "IN_Button10Up", "in_button10" },
+	{ "IN_Button11Down", "IN_Button11Up", "in_button11" },
+	{ "IN_Button12Down", "IN_Button12Up", "in_button12" },
+	{ "IN_Button13Down", "IN_Button13Up", "in_button13" },
+	{ "IN_Button14Down", "IN_Button14Up", "in_button14" },
+	{ "IN_Button15Down", "IN_Button15Up", "in_button15" },
+	{ "IN_Button16Down", "IN_Button16Up", "in_button16" },
+	{ "IN_JumpDown", "IN_JumpUp", "in_jump" },
+}
+local IN: { [string]: () -> () } = {
+	IN_KLookDown = IN_KLookDown,
+	IN_KLookUp = IN_KLookUp,
+	IN_MLookDown = IN_MLookDown,
+	IN_MLookUp = IN_MLookUp,
+}
+for _, f in BUTTONFUNCS do
+	local name = f[3]
+	-- port: cl_input.c L141 IN_ForwardDown (a one-line C function) @xonotic-v0.8.6 (and every other static void IN_<x>Down (void) {KeyDown(&in_<x>);})
+	IN[f[1]] = function()
+		KeyDown(KB(name))
+	end
+	-- port: cl_input.c L142 IN_ForwardUp (a one-line C function) @xonotic-v0.8.6 (and every other static void IN_<x>Up (void) {KeyUp(&in_<x>);})
+	IN[f[2]] = function()
+		KeyUp(KB(name))
+	end
+end
+
+-- port: cl_input.c L199 IN_Impulse (a one-line C function) @xonotic-v0.8.6
+local function IN_Impulse()
+	cl_input.in_impulse = libc.atoi(cmd.Cmd_Argv(1))
+end
+IN.IN_Impulse = IN_Impulse
+cl_input.IN = IN
+
+-- input.h / quakedef.h
+local IN_BESTWEAPON_MAX = 32
+local STAT_SHELLS, STAT_NAILS, STAT_ROCKETS, STAT_CELLS, STAT_ACTIVEWEAPON, STAT_ITEMS = 6, 7, 8, 9, 10, 15
+local IT_SHOTGUN, IT_SUPER_SHOTGUN, IT_NAILGUN, IT_SUPER_NAILGUN = 1, 2, 4, 8
+local IT_GRENADE_LAUNCHER, IT_ROCKET_LAUNCHER, IT_LIGHTNING, IT_AXE = 16, 32, 64, 4096
+local HIT_MJOLNIR, HIT_LASER_CANNON = bit32.lshift(1, 7), bit32.lshift(1, 23)
+
+-- in_bestweapon_info_t in_bestweapon_info[IN_BESTWEAPON_MAX] (L201): [0..31] = { name, impulse,
+-- activeweaponcode, weaponbit, ammostat, ammomin }
+local function zeroinfo(): any
+	local t = {}
+	for i = 0, IN_BESTWEAPON_MAX - 1 do
+		t[i] = { name = "", impulse = 0, activeweaponcode = 0, weaponbit = 0, ammostat = 0, ammomin = 0 }
+	end
+	return t
+end
+cl_input.in_bestweapon_info = zeroinfo()
+
+-- port: cl_input.c IN_BestWeapon_Register L203-224 @xonotic-v0.8.6
+local function IN_BestWeapon_Register(
+	name: string,
+	impulse: number,
+	weaponbit: number,
+	activeweaponcode: number,
+	ammostat: number,
+	ammomin: number
+)
+	local info = cl_input.in_bestweapon_info
+	local i = 0
+	while i < IN_BESTWEAPON_MAX and info[i].impulse ~= 0 do
+		if info[i].impulse == impulse then
+			break
+		end
+		i += 1
+	end
+	if i >= IN_BESTWEAPON_MAX then
+		console.Con_Printf("no slot left for weapon definition; increase IN_BESTWEAPON_MAX\n")
+		return -- sorry
+	end
+	info[i].name = string.sub(libc.cstr(name), 1, 31) -- strlcpy(name, sizeof(char[32]))
+	info[i].impulse = impulse
+	if weaponbit ~= -1 then
+		info[i].weaponbit = weaponbit
+	end
+	if activeweaponcode ~= -1 then
+		info[i].activeweaponcode = activeweaponcode
+	end
+	if ammostat ~= -1 then
+		info[i].ammostat = ammostat
+	end
+	if ammomin ~= -1 then
+		info[i].ammomin = ammomin
+	end
+end
+cl_input.IN_BestWeapon_Register = IN_BestWeapon_Register
+
+-- port: cl_input.c IN_BestWeapon_ResetData L226-242 @xonotic-v0.8.6
+function cl_input.IN_BestWeapon_ResetData()
+	cl_input.in_bestweapon_info = zeroinfo()
+	IN_BestWeapon_Register("1", 1, IT_AXE, IT_AXE, STAT_SHELLS, 0)
+	IN_BestWeapon_Register("2", 2, IT_SHOTGUN, IT_SHOTGUN, STAT_SHELLS, 1)
+	IN_BestWeapon_Register("3", 3, IT_SUPER_SHOTGUN, IT_SUPER_SHOTGUN, STAT_SHELLS, 1)
+	IN_BestWeapon_Register("4", 4, IT_NAILGUN, IT_NAILGUN, STAT_NAILS, 1)
+	IN_BestWeapon_Register("5", 5, IT_SUPER_NAILGUN, IT_SUPER_NAILGUN, STAT_NAILS, 1)
+	IN_BestWeapon_Register("6", 6, IT_GRENADE_LAUNCHER, IT_GRENADE_LAUNCHER, STAT_ROCKETS, 1)
+	IN_BestWeapon_Register("7", 7, IT_ROCKET_LAUNCHER, IT_ROCKET_LAUNCHER, STAT_ROCKETS, 1)
+	IN_BestWeapon_Register("8", 8, IT_LIGHTNING, IT_LIGHTNING, STAT_CELLS, 1)
+	IN_BestWeapon_Register("9", 9, 128, 128, STAT_CELLS, 1) -- generic energy weapon for mods
+	IN_BestWeapon_Register("p", 209, 128, 128, STAT_CELLS, 1) -- dpmod plasma gun
+	IN_BestWeapon_Register("w", 210, 8388608, 8388608, STAT_CELLS, 1) -- dpmod plasma wave cannon
+	IN_BestWeapon_Register("l", 225, HIT_LASER_CANNON, HIT_LASER_CANNON, STAT_CELLS, 1) -- hipnotic laser cannon
+	IN_BestWeapon_Register("h", 226, HIT_MJOLNIR, HIT_MJOLNIR, STAT_CELLS, 0) -- hipnotic mjolnir hammer
+end
+
+-- port: cl_input.c IN_BestWeapon_Register_f L244-269 @xonotic-v0.8.6
+local function IN_BestWeapon_Register_f()
+	if cmd.Cmd_Argc() == 7 then
+		IN_BestWeapon_Register(
+			cmd.Cmd_Argv(1),
+			libc.atoi(cmd.Cmd_Argv(2)),
+			libc.atoi(cmd.Cmd_Argv(3)),
+			libc.atoi(cmd.Cmd_Argv(4)),
+			libc.atoi(cmd.Cmd_Argv(5)),
+			libc.atoi(cmd.Cmd_Argv(6))
+		)
+	elseif cmd.Cmd_Argc() == 2 and cmd.Cmd_Argv(1) == "clear" then
+		cl_input.in_bestweapon_info = zeroinfo()
+	elseif cmd.Cmd_Argc() == 2 and cmd.Cmd_Argv(1) == "quake" then
+		cl_input.IN_BestWeapon_ResetData()
+	else
+		console.Con_Printf(
+			"Usage: %s weaponshortname impulse itemcode activeweaponcode ammostat ammomin; %s clear; %s quake\n",
+			cmd.Cmd_Argv(0),
+			cmd.Cmd_Argv(0),
+			cmd.Cmd_Argv(0)
+		)
+	end
+end
+IN.IN_BestWeapon_Register_f = IN_BestWeapon_Register_f
+
+-- cl.stats[i] (int stats[MAX_CL_STATS])
+local function stat(i: number): number
+	return client.cl.stats[i] or 0
+end
+
+-- port: cl_input.c IN_BestWeapon L271-303 @xonotic-v0.8.6
+local function IN_BestWeapon()
+	local t
+	local info = cl_input.in_bestweapon_info
+	if cmd.Cmd_Argc() < 2 then
+		console.Con_Printf("bestweapon requires 1 or more parameters\n")
+		return
+	end
+	for i = 1, cmd.Cmd_Argc() - 1 do
+		t = cmd.Cmd_Argv(i)
+		-- figure out which weapon this character refers to
+		local n = 0
+		while n < IN_BESTWEAPON_MAX and info[n].impulse ~= 0 do
+			if info[n].name == t then
+				-- we found out what weapon this character refers to
+				-- check if the inventory contains the weapon and enough ammo
+				if band(stat(STAT_ITEMS), info[n].weaponbit) ~= 0 and stat(info[n].ammostat) >= info[n].ammomin then
+					-- we found one of the weapons the player wanted
+					-- send an impulse to switch to it
+					cl_input.in_impulse = info[n].impulse
+					return
+				end
+				break
+			end
+			n += 1
+		end
+		-- if we couldn't identify the weapon we just ignore it and continue checking for other weapons
+	end
+	-- if we couldn't find any of the weapons, there's nothing more we can do...
+end
+IN.IN_BestWeapon = IN_BestWeapon
+
+-- port: cl_input.c IN_CycleWeapon L306-351 @xonotic-v0.8.6 (`#if 0` in C: not compiled, so no cycleweapon command)
+function cl_input.IN_CycleWeapon()
+	local t
+	local first = -1
+	local found = false
+	local info = cl_input.in_bestweapon_info
+	if cmd.Cmd_Argc() < 2 then
+		console.Con_Printf("bestweapon requires 1 or more parameters\n")
+		return
+	end
+	for i = 1, cmd.Cmd_Argc() - 1 do
+		t = cmd.Cmd_Argv(i)
+		-- figure out which weapon this character refers to
+		local n = 0
+		while n < IN_BESTWEAPON_MAX and info[n].impulse ~= 0 do
+			if info[n].name == t then
+				-- we found out what weapon this character refers to
+				-- check if the inventory contains the weapon and enough ammo
+				if band(stat(STAT_ITEMS), info[n].weaponbit) ~= 0 and stat(info[n].ammostat) >= info[n].ammomin then
+					-- we found one of the weapons the player wanted
+					if first == -1 then
+						first = n
+					end
+					if found then
+						cl_input.in_impulse = info[n].impulse
+						return
+					end
+					if stat(STAT_ACTIVEWEAPON) == info[n].activeweaponcode then
+						found = true
+					end
+				end
+				break
+			end
+			n += 1
+		end
+		-- if we couldn't identify the weapon we just ignore it and continue checking for other weapons
+	end
+	if first ~= -1 then
+		cl_input.in_impulse = info[first].impulse
+		return
+	end
+	-- if we couldn't find any of the weapons, there's nothing more we can do...
+end
 
 --[[
 ===============
@@ -569,7 +897,7 @@ function cl_input.CL_Input()
 	end
 
 	-- allow mice or other external controllers to add to the move
-	hook("IN_Move", "vid_*.c")
+	lazy("vid_shared").IN_Move()
 
 	-- send mouse move to csqc
 	if cl.csqc_loaded and CV("cl_csqc_generatemousemoveevents").integer ~= 0 then
@@ -660,8 +988,8 @@ function cl_input.CL_Input()
 
 	-- if not in menu, apply mouse move to viewangles/movement
 	if
-		cl_input.key_consoleactive == 0
-		and cl_input.key_dest == key_game
+		keys.key_consoleactive == 0
+		and keys.key_dest == key_game
 		and not cl.csqc_wantsmousemove
 		and CV("cl_prydoncursor").integer <= 0
 	then
@@ -994,7 +1322,7 @@ function cl_input.CL_SendMove()
 	if band(I.in_use.state, 3) ~= 0 then
 		bits = bor(bits, 256)
 	end
-	if cl_input.key_dest ~= key_game or cl_input.key_consoleactive ~= 0 then
+	if keys.key_dest ~= key_game or keys.key_consoleactive ~= 0 then
 		bits = bor(bits, 512)
 	end
 	local prydon = CV("cl_prydoncursor").integer
@@ -1351,74 +1679,77 @@ function cl_input.CL_SendMove()
 	end
 end
 
--- the key button commands of CL_InitInput (KeyDown / KeyUp on the kbutton_t): not ported, stubs
-local function stub(name: string): () -> ()
-	return function()
-		notPorted("command " .. name)
-	end
-end
-
 -- port: cl_input.c CL_InitInput L2214-2332 @xonotic-v0.8.6
 function cl_input.CL_InitInput()
 	local AddCommand = cmd.Cmd_AddCommand
 	local commands = {
-		{ "+moveup", "swim upward" },
-		{ "-moveup", "stop swimming upward" },
-		{ "+movedown", "swim downward" },
-		{ "-movedown", "stop swimming downward" },
-		{ "+left", "turn left" },
-		{ "-left", "stop turning left" },
-		{ "+right", "turn right" },
-		{ "-right", "stop turning right" },
-		{ "+forward", "move forward" },
-		{ "-forward", "stop moving forward" },
-		{ "+back", "move backward" },
-		{ "-back", "stop moving backward" },
-		{ "+lookup", "look upward" },
-		{ "-lookup", "stop looking upward" },
-		{ "+lookdown", "look downward" },
-		{ "-lookdown", "stop looking downward" },
-		{ "+strafe", "activate strafing mode (move instead of turn)" },
-		{ "-strafe", "deactivate strafing mode" },
-		{ "+moveleft", "strafe left" },
-		{ "-moveleft", "stop strafing left" },
-		{ "+moveright", "strafe right" },
-		{ "-moveright", "stop strafing right" },
-		{ "+speed", "activate run mode (faster movement and turning)" },
-		{ "-speed", "deactivate run mode" },
-		{ "+attack", "begin firing" },
-		{ "-attack", "stop firing" },
-		{ "+jump", "jump" },
-		{ "-jump", "end jump (so you can jump again)" },
-		{ "impulse", "send an impulse number to server (select weapon, use item, etc)" },
-		{ "+klook", "activate keyboard looking mode, do not recenter view" },
-		{ "-klook", "deactivate keyboard looking mode" },
-		{ "+mlook", "activate mouse looking mode, do not recenter view" },
-		{ "-mlook", "deactivate mouse looking mode" },
+		{ "+moveup", "IN_UpDown", "swim upward" },
+		{ "-moveup", "IN_UpUp", "stop swimming upward" },
+		{ "+movedown", "IN_DownDown", "swim downward" },
+		{ "-movedown", "IN_DownUp", "stop swimming downward" },
+		{ "+left", "IN_LeftDown", "turn left" },
+		{ "-left", "IN_LeftUp", "stop turning left" },
+		{ "+right", "IN_RightDown", "turn right" },
+		{ "-right", "IN_RightUp", "stop turning right" },
+		{ "+forward", "IN_ForwardDown", "move forward" },
+		{ "-forward", "IN_ForwardUp", "stop moving forward" },
+		{ "+back", "IN_BackDown", "move backward" },
+		{ "-back", "IN_BackUp", "stop moving backward" },
+		{ "+lookup", "IN_LookupDown", "look upward" },
+		{ "-lookup", "IN_LookupUp", "stop looking upward" },
+		{ "+lookdown", "IN_LookdownDown", "look downward" },
+		{ "-lookdown", "IN_LookdownUp", "stop looking downward" },
+		{ "+strafe", "IN_StrafeDown", "activate strafing mode (move instead of turn)" },
+		{ "-strafe", "IN_StrafeUp", "deactivate strafing mode" },
+		{ "+moveleft", "IN_MoveleftDown", "strafe left" },
+		{ "-moveleft", "IN_MoveleftUp", "stop strafing left" },
+		{ "+moveright", "IN_MoverightDown", "strafe right" },
+		{ "-moveright", "IN_MoverightUp", "stop strafing right" },
+		{ "+speed", "IN_SpeedDown", "activate run mode (faster movement and turning)" },
+		{ "-speed", "IN_SpeedUp", "deactivate run mode" },
+		{ "+attack", "IN_AttackDown", "begin firing" },
+		{ "-attack", "IN_AttackUp", "stop firing" },
+		{ "+jump", "IN_JumpDown", "jump" },
+		{ "-jump", "IN_JumpUp", "end jump (so you can jump again)" },
+		{ "impulse", "IN_Impulse", "send an impulse number to server (select weapon, use item, etc)" },
+		{ "+klook", "IN_KLookDown", "activate keyboard looking mode, do not recenter view" },
+		{ "-klook", "IN_KLookUp", "deactivate keyboard looking mode" },
+		{ "+mlook", "IN_MLookDown", "activate mouse looking mode, do not recenter view" },
+		{ "-mlook", "IN_MLookUp", "deactivate mouse looking mode" },
 		-- LordHavoc: added use button
-		{ "+use", "use something (may be used by some mods)" },
-		{ "-use", "stop using something" },
+		{ "+use", "IN_UseDown", "use something (may be used by some mods)" },
+		{ "-use", "IN_UseUp", "stop using something" },
 	}
 	for _, c in commands do
-		AddCommand(c[1], stub(c[1]), c[2])
+		AddCommand(c[1], IN[c[2]], c[3])
 	end
 	-- LordHavoc: added 6 new buttons
 	for k = 3, 16 do
-		AddCommand("+button" .. k, stub("+button" .. k), "activate button" .. k .. " (behavior depends on mod)")
-		AddCommand("-button" .. k, stub("-button" .. k), "deactivate button" .. k)
+		AddCommand(
+			"+button" .. k,
+			IN["IN_Button" .. k .. "Down"],
+			"activate button" .. k .. " (behavior depends on mod)"
+		)
+		AddCommand("-button" .. k, IN["IN_Button" .. k .. "Up"], "deactivate button" .. k)
 	end
 
 	-- LordHavoc: added bestweapon command
 	AddCommand(
 		"bestweapon",
-		stub("bestweapon"),
+		IN.IN_BestWeapon,
 		"send an impulse number to server to select the first usable weapon out of several (example: 8 7 6 5 4 3 2 1)"
 	)
+	-- (#if 0: cycleweapon, IN_CycleWeapon)
 	AddCommand(
 		"register_bestweapon",
-		stub("register_bestweapon"),
+		IN.IN_BestWeapon_Register_f,
 		"(for QC usage only) change weapon parameters to be used by bestweapon; stuffcmd this in ClientConnect"
 	)
+	-- (port wiring: cl_main.c CL_ClearState calls IN_BestWeapon_ResetData through cl_main's hook)
+	local clh = lazy("cl_main").hooks
+	if clh.IN_BestWeapon_ResetData == nil then
+		clh.IN_BestWeapon_ResetData = cl_input.IN_BestWeapon_ResetData
+	end
 
 	cl_input.reg("cl_movecliptokeyboard")
 	cl_input.reg("cl_movement")
@@ -1471,7 +1802,8 @@ function cl_input.reset_state()
 	cl_input.in_impulse = 0
 	cl_input.in_mouse_x, cl_input.in_mouse_y = 0, 0
 	cl_input.in_windowmouse_x, cl_input.in_windowmouse_y = 0, 0
-	cl_input.key_dest, cl_input.key_consoleactive = key_game, 0
+	keys.key_dest, keys.key_consoleactive = key_game, 0
+	cl_input.in_bestweapon_info = zeroinfo()
 	for _, k in
 		{
 			"in_mlook",
@@ -1499,5 +1831,26 @@ function cl_input.reset_state()
 		(cl_input :: any)["in_button" .. k] = kbutton()
 	end
 end
+
+-- keys.c's key_dest / key_consoleactive (engine/keys.luau's) under the names the other modules use
+setmetatable(cl_input :: any, {
+	__index = function(_: any, k: string): any
+		if k == "key_dest" then
+			return keys.key_dest
+		elseif k == "key_consoleactive" then
+			return keys.key_consoleactive
+		end
+		return nil
+	end,
+	__newindex = function(t: any, k: string, v: any)
+		if k == "key_dest" then
+			keys.key_dest = v
+		elseif k == "key_consoleactive" then
+			keys.key_consoleactive = v
+		else
+			rawset(t, k, v)
+		end
+	end,
+})
 
 return cl_input

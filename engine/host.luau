@@ -51,7 +51,10 @@ end
 
 -- Host_Init (host.c L1162-1390), dedicated path, up to the first Cbuf_Execute after the config text.
 -- opts.com_argv: command line (default { "xonotic-dedicated" }); opts.maxclients: like `-dedicated N`.
-function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: number? }?)
+-- opts.client: the host will become a client (a listen server): the client part of Host_Init that precedes the
+-- configs runs at its C place (host.c L1283-1300): VID_Shared_Init and Key_Init, so the configs' bind lines make
+-- bindings; CL_Init (which needs cls.state) stays the caller's, after this.
+function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: number?, client: boolean? }?)
 	cvar.reset()
 	cmd.reset()
 	host.cv = {}
@@ -105,6 +108,14 @@ function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: num
 	host.svs.maxclients, host.svs.maxclients_next = maxclients, maxclients
 	if maxclients > 1 and host.cv.deathmatch.integer == 0 and host.cv.coop.integer == 0 then
 		cvar.Cvar_SetValueQuick(host.cv.deathmatch, 1)
+	end
+	if opts and opts.client then
+		-- Host_Init's client part (host.c L1283-1300): VID_Shared_Init(); ...; Key_Init(); (CL_Init: see above)
+		local vid_shared: any = (require :: any)("./vid_shared")
+		vid_shared.VID_Shared_Init()
+		local keys: any = (require :: any)("./keys")
+		keys.reset_state()
+		keys.Key_Init()
 	end
 	cmd.Cmd_SaveInitState()
 	-- Host_AddConfigText (host.c L317-329), default branch
@@ -676,7 +687,9 @@ function host.Host_Main_Frame(elapsed: number): boolean
 		libc.rand()
 	end
 
-	-- get new key events (Key_EventQueue_Unblock, SndSys_SendKeyEvents, Sys_SendKeyEvents: no input here)
+	-- get new key events
+	clmod("keys").Key_EventQueue_Unblock()
+	-- (SndSys_SendKeyEvents: no sound; Sys_SendKeyEvents: the platform's input events call keys.Key_Event as they come)
 
 	netconn.NetConn_UpdateSockets()
 
