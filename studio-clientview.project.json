@@ -1,5 +1,6 @@
 {
 	"name": "XonoticClientView",
+	"globIgnorePaths": ["game/generated/fonts/*.json", "**/.gitkeep"],
 	"tree": {
 		"$className": "DataModel",
 		"Workspace": {
@@ -15,6 +16,15 @@
 					"$className": "Folder",
 					"render": {
 						"$path": "platform/render"
+					}
+				},
+				"game": {
+					"$className": "Folder",
+					"fonts": {
+						"$path": "game/generated/fonts"
+					},
+					"picsizes": {
+						"$path": "game/generated/picsizes"
 					}
 				}
 			},

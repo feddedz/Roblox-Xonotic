@@ -8,17 +8,16 @@
 	  env = { engine = function(name) -> module, progs = <game/generated/progs>, csprogs = <game/generated/csprogs>,
 	          vfs = <engine/fs.luau Provider>, yield = function() end (Roblox: task.wait), clock = os.clock,
 	          map = "stormkeep", bots = 4, seed = 12345?, measure = false?,
-	          onHostReady = function(engine)?   -- after Host_Init_Dedicated, before `map` (install platform/render here:
-	                                           -- its skin frame hooks must be set before the models load)
-	          listen = true?,                  -- load the map's models with the client branches (cls.state != ca_dedicated,
-	                                           -- as a listen server does: skin frames); false = as the dedicated test
+	          onHostReady = function(engine)?   -- after Host_Init_Dedicated, before CL_Init and `map`: install the
+	                                           -- backends here (platform/render's skin frame hooks and
+	                                           -- client.renderer_available must exist before CL_Init / the models)
 	          vidwidth = 1920, vidheight = 1080, -- vid.width / height (the platform's VID_Init)
-	          updateScreen = "self" | "host" }  -- who calls cl_screen.CL_UpdateScreen after a host frame: "self" while
-	                                           -- engine/host.luau Host_Client_Frame does not (it logs it NOT YET PORTED)
+	          updateScreen = "host" | "self" }  -- "host" (default): host.c Host_Client_Frame runs CL_UpdateScreen;
+	                                           -- "self": ClientMatch.frame calls it after the host frame
 
-	Boot: Host_Init_Dedicated, map + bots, the client part of Host_Init (cls.state = ca_disconnected, CL_Init),
-	`connect local:1`, host frames until cls.signon == SIGNONS (the csprogs load, CSQC_Init and the signon run inside
-	those frames). Possible yield points (env.yield once more than YIELD_EVERY seconds passed, only while booting):
+	Boot: Host_Init_Dedicated, the client part of Host_Init (cls.state = ca_disconnected, CL_Init: Palette_Init /
+	Render_Init / CL_Screen_Init / the hooks), map + bots (the models load with skin frames), `connect local:1`, host
+	frames until cls.signon == SIGNONS (the csprogs load, CSQC_Init and the signon run inside those frames). Possible yield points (env.yield once more than YIELD_EVERY seconds passed, only while booting):
 	file loads, console lines, the lazy chunk loaders of both progs, builtin stubs, the skeletal pose loop of
 	model loading, and between signon frames. env.measure records the longest stretches between possible yield
 	points (ClientMatch.gaps). Frames (ClientMatch.frame) never yield.
@@ -101,6 +100,14 @@ local function tick(kind: string, arg: any)
 end
 ClientMatch.tick = tick
 
+-- vid_shared.c vid (engine/render.luau render.vid): the platform's window size
+local function setVid(m: any)
+	local vid = m.render and m.render.vid
+	if vid and (vid.width ~= ClientMatch.vidwidth or vid.height ~= ClientMatch.vidheight) then
+		vid.width, vid.height = ClientMatch.vidwidth, ClientMatch.vidheight
+	end
+end
+
 local function resetPoint(kind: string, arg: any)
 	lastpoint, lastkind, lastarg = clock(), kind, arg
 end
@@ -137,7 +144,7 @@ function ClientMatch.boot(e: any)
 	clock = e.clock or os.clock
 	yieldfn = e.yield or function() end
 	measure = e.measure == true
-	updateScreen = e.updateScreen or "self"
+	updateScreen = e.updateScreen or "host"
 	local engine = e.engine
 	-- (modules being written by other ports: nil while missing)
 	local function opt(name: string): any
@@ -207,17 +214,11 @@ function ClientMatch.boot(e: any)
 	m.svvm_cmds.VM_CustomStats_Clear()
 	local svs = m.host_cmd.svs :: any
 	svs.clients = {}
-	if m.render and m.render.vid then
-		m.render.vid.width = e.vidwidth or 1920
-		m.render.vid.height = e.vidheight or 1080
-	end
+	-- vid_shared.c vid.width / height: the platform's VID_Init (the window size; ClientMatch.frame keeps it current)
+	ClientMatch.vidwidth, ClientMatch.vidheight = e.vidwidth or 1920, e.vidheight or 1080
+	setVid(m)
 	if e.onHostReady then
 		e.onHostReady(engine)
-	end
-	if e.listen ~= false then
-		-- a listen server loads the map's models with the client running (cls.state != ca_dedicated): the
-		-- loaders' skin frame branches (engine/client.luau client.renderer_available, set by platform/render)
-		m.cvar.cls_state_dedicated = not m.client.renderer_available
 	end
 
 	local progs, csprogs = e.progs, e.csprogs
@@ -257,13 +258,21 @@ function ClientMatch.boot(e: any)
 		end,
 	}
 	m.csprogs.reset_state()
-	-- INTERIM (until engine/csprogs.luau shares engine/render.luau's r_refdef / vid, M5-SCENE): one r_refdef for
-	-- the client QuakeC and the engine scene path, as gl_rmain.c has one global
-	if m.render and m.render.r_refdef and m.csprogs.r_refdef ~= m.render.r_refdef then
-		ClientMatch.interimRefdef = true
-		m.csprogs.r_refdef = m.render.r_refdef
-		m.csprogs.vid = m.render.vid
-	end
+
+	-- the client part of Host_Init before the map, as a DarkPlaces listen server runs (host.c Host_Init: CL_Init,
+	-- then the `map` of the command line): cls.state leaves ca_dedicated, so with the renderer installed
+	-- (client.renderer_available) the map's models load with the loaders' client branches (skin frames).
+	-- (The configs ran in Host_Init_Dedicated, before CL_Init registered the client cvars: xonotic-client.cfg's
+	-- `cl_movement 1` is applied again, as cl_signon.test.luau does.)
+	setStatus("client init")
+	local cls, cl = m.client.cls, m.client.cl
+	cls.state = m.client.ca_disconnected
+	m.client.CL_StateChanged()
+	m.cl_main.CL_Init()
+	tick("CL_Init done")
+	setVid(m)
+	m.cmd.Cbuf_AddText("cl_movement 1\n")
+	m.cmd.Cbuf_Execute()
 
 	local map = e.map or "stormkeep"
 	setStatus("map " .. map)
@@ -283,39 +292,8 @@ function ClientMatch.boot(e: any)
 		error("ClientMatch: map " .. map .. " did not start (server not active)")
 	end
 
-	-- the client part of Host_Init (cl_signon.test.luau's order: CL_Init after the configs)
-	setStatus("client init")
-	local LOOP = m.lhnet.LHNETADDRESSTYPE_LOOP
-	assert(m.netconn.NetConn_OpenServerPort(nil, LOOP, 1, 1), "ClientMatch: server loopback port")
-	local cls, cl = m.client.cls, m.client.cl
-	cls.state = m.client.ca_disconnected
-	m.client.CL_StateChanged()
-	m.cl_main.CL_Init()
-	tick("CL_Init done")
-	-- INTERIM (until engine/cl_main.luau CL_Init does it, M5-SCENE): the renderer / screen parts of Host_Init's
-	-- client init (gl_rmain.c Render_Init, palette.c Palette_Init, cl_screen.c CL_Screen_Init) and the engine
-	-- scene path's hooks (render.InstallHooks). Skipped once the engine has initialized the screen itself.
-	if m.cl_screen and m.render and not m.cl_screen.scr_initialized then
-		ClientMatch.interimInit = true
-		if m.render.Palette_Init then
-			m.render.Palette_Init()
-		end
-		if m.render.Render_Init then
-			m.render.Render_Init()
-		end
-		m.cl_screen.CL_Screen_Init()
-		if m.render.InstallHooks then
-			m.render.InstallHooks()
-		end
-		tick("interim screen init done")
-	end
-	-- vid_shared.c vid.width / height (the platform's VID_Init / VID_Mode: the init above resets them)
-	ClientMatch.vidwidth, ClientMatch.vidheight = e.vidwidth or 1920, e.vidheight or 1080
-	if m.render and m.render.vid then
-		m.render.vid.width, m.render.vid.height = ClientMatch.vidwidth, ClientMatch.vidheight
-	end
-	m.cmd.Cbuf_AddText("cl_movement 1\n")
-	m.cmd.Cbuf_Execute()
+	-- (the loopback server port: the listen server's NetConn_OpenServerPorts opened it in SV_SpawnServer,
+	-- netconn.c L869-871, since cls.state is not ca_dedicated)
 
 	setStatus("connect local:1")
 	m.cmd.Cbuf_AddText("connect local:1\n")
@@ -342,21 +320,17 @@ function ClientMatch.boot(e: any)
 	setStatus("running")
 end
 
--- one host frame (server + client), then the screen update (see env.updateScreen)
+-- one host frame: server + client (host.c Host_Client_Frame runs CL_UpdateWorld and CL_UpdateScreen, which draws
+-- through the backends). The platform's window size goes to vid first (the caller updates ClientMatch.vidwidth /
+-- vidheight when the window changes).
 function ClientMatch.frame(elapsed: number)
 	local m = ClientMatch.mods
 	resetPoint("frame start", ClientMatch.frames + 1)
-	if m.render and m.render.vid then
-		m.render.vid.width, m.render.vid.height = ClientMatch.vidwidth, ClientMatch.vidheight
-	end
+	setVid(m)
 	m.host.Host_Main_Frame(elapsed)
 	if updateScreen == "self" then
-		if m.cl_screen and m.cl_screen.CL_UpdateScreen then
-			m.cl_screen.CL_UpdateScreen()
-		else
-			-- (no engine scene path: csprogs.c CL_VM_UpdateView draws through clvm_cmds' renderscene hook)
-			m.csprogs.CL_VM_UpdateView(elapsed)
-		end
+		-- (a host without the client frame path: the screen update by hand)
+		m.cl_screen.CL_UpdateScreen()
 	end
 	ClientMatch.frames += 1
 	tick("frame end", ClientMatch.frames)

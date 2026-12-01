@@ -302,3 +302,77 @@ Part 5's "Next step".
 Open owner decisions that will come up: an uploaded glyph-atlas image for exact HUD text (Roblox cannot load
 the game's TTF fonts), and how animated models ship in a published game (runtime EditableMesh needs the
 owner's account to be ID-verified with the Mesh / Image APIs enabled; uploading meshes is the alternative).
+---
+
+# Part 6 — M5-SCENE + M5-RENDER + M7-DRAW2D (2026-11-29 / 30)
+
+## Goal
+From "the client has the game state" to a drawn frame in Roblox: scene, 3D backend, 2D backend.
+
+## Done
+- **Engine scene path** (Helper A): engine/render.luau (`r_refdef` with the render.h members, the 168
+  gl_rmain.c cvars, Render_Init, R_UpdateVariables, R_RenderView → `render.backend.*`, palette.c tables; no
+  visibility culling: Roblox draws what exists), engine/cl_screen.luau (CL_UpdateScreen, SCR_DrawScreen: view
+  size / fov / frustum, then CL_VM_UpdateView), engine/view.luau (all of view.c, trig through libm),
+  cl_main.luau render side (CL_UpdateNetworkEntity lerp / tags / viewmodel, CL_Relink*, CSQC_RelinkAllEntities,
+  CL_UpdateWorld, CL_UpdateEntityShading, beams / light flashes / temp entities). host.Host_Client_Frame calls
+  CL_UpdateWorld + CL_UpdateScreen; CL_VM_PreventInformationLeaks before Cbuf_Frame. csprogs shares
+  `render.r_refdef` / `render.vid`; the platform sets `render.vid.width / height`.
+  In cl_signon: one R_RenderView per frame, 61 scene entities in the first view (items, weapons, brush models,
+  the player model), view origin within 64 units of the player's eye, 22,631 2D calls in 300 frames.
+- **platform/render 3D backend** (Helper B; G-062): coords.luau (Quake (x, y, z) → Roblox (x, z, −y) × SCALE,
+  the one stud constant, provisional 0.1), skins.luau (image.c's name / extension order, companions kept),
+  meshdata.luau, scene.luau: world MeshParts per texture (engine surface flags), brush submodels, alias models
+  as shared (static) / pose (shared still pose) / private (per-entity, engine AnimateVertices, written only
+  when the pose key changes) EditableMeshes, sprites as decals, camera + fov from r_refdef.view, the visibility
+  flag rules of R_View_UpdateEntityVisible. Counters on Workspace.XonoticScene.
+- **2D** (Helper C; G-063): engine/gl_draw.luau (gl_draw.c logic complete: cachepics, fonts, loadfont, the
+  DrawQ_String color-code state machine; ft2.c metric path with metrics from the font tables via
+  tools/fonts/extract_metrics.py), engine/sbar.luau (Sbar_SortFrags, ShowFPS, the parts of Sbar_Draw that run
+  with CSQC), platform/render/draw2d.luau (pooled ScreenGui primitives, a property is written only when it
+  changed; glyphs placed at the engine's positions). tools/textures/pic_sizes.py → game/generated/picsizes
+  (2,634 images), tools/fonts/make_atlas.py (builds glyph atlases, uploads nothing).
+- **tools/studio/clientview** (Run.luau, ClientMatch.luau): server + ported client in one VM over loopback,
+  both backends installed, boot order of a listen server (backends before CL_Init, CL_Init before `map`, so
+  259 alias models load with skin frames). `studio-clientview.project.json` → 106 MB .rbxl.
+  pack_runtime.py: generated provider releases base64 after decoding (`--reads` releases big files after their
+  recorded number of loads). Lune run from packed data: boot 73 s, 58 entities drawn (55 shared alias, 2 brush,
+  1 private), 47 world parts, 0.46 ms backend time per frame, ~300 2D primitives and ~30 GUI property writes
+  per frame, heap ~2 GB.
+
+## Files changed
+engine/{render,cl_screen,view,gl_draw,sbar}.luau (new), engine/{cl_main,client,csprogs,host,matrixlib}.luau,
+platform/render/{init,coords,skins,meshdata,scene,draw2d}.luau, tools/studio/clientview/**,
+tools/studio/list_clientmatch_files.luau, studio-clientview.project.json, tools/pk3/pack_runtime.py,
+tools/fonts/**, tools/textures/pic_sizes.py, tests/_lib/fakeroblox.luau,
+tests/unit/{view,cl_entities,platform_render,gl_draw,platform_draw2d,sbar}.test.luau,
+tests/integration/cl_signon.test.luau.
+
+## Decisions
+- No port of DarkPlaces' visibility culling (PVS / frustum / trace): the engine hands the whole scene to
+  the backend. The renderer's flag rules (EXTERIORMODEL, VIEWMODEL, NODRAW) are kept.
+- Text: the engine computes every glyph's position and size; the backend only draws the shape. Stock font
+  until the owner decides Q-015.
+- The owner's laptop has 7.7 GB RAM: helpers run one at a time, one Lune process at a time.
+
+## Problems / dead ends
+- Visual gaps (each logs NOT YET PORTED once): lightmaps (flat light), dynamic lights, model lighting
+  (R_CompleteLightPoint), sky, fog, particles, decals, beams, view blends, cubemaps, shader stages beyond the
+  base texture, glow / gloss / normal maps, pants / shirt colours, additive and custom blending (drawn as
+  alpha), alpha-JPEG merge, NODEPTHTEST (viewmodel can clip into walls), overbright colormod, embedded sprite
+  pixels, per-corner 2D colours, 2D blend modes, exact glyph shapes.
+- A CSQC gib (models/gibs/chunk.mdl) was thousands of units outside the map about 21 times in 300 frames:
+  CSQC's own client physics, possibly a cl_collision gap (to check).
+- FreeType's autohinter is not reproduced: advances can differ by ~1 px (186 of 3,135 ASCII advances in a
+  proxy comparison). `stringwidth` pins in tests are NOT verified against the real engine.
+- The place is 106 MB (base64 module sources are the bulk): over the 100 MB publish limit; fine as a local
+  file. 223 .ogg files are really read by CSQC (VM_fopen), so they stay packed.
+- pack_runtime.py `--reads` (release a file after its recorded number of loads) is fragile: the packed data then only fits the recorded run (sv_botmatch_packed failed on models/player/ignis.iqm being read once more). The shipped pack is made WITHOUT it; the safe saving (base64 dropped after decoding) stays.
+- Not checked against C: render / cl_screen / view / cl_main render side / gl_draw / sbar (unit + match tests).
+
+## Next step
+1. Lightmaps (M1-LMAP: Mod_Q3BSP_LoadLightmaps + a second texture / vertex light in the backend), model
+   lighting, sky. 2. Input (platform/input → cl_input.hooks, IN_Move, key binds) so a person can play.
+3. The client in Play mode through platform/net (server and client DataModels; client-side data delivery).
+4. Sound (snd_main.c + platform/sound), particles, prediction (CL_ClientMovement_Replay).
+5. Place size / memory: denser encoding than base64 modules, release files after load.

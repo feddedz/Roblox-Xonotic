@@ -7,11 +7,14 @@
 	    require(game.ReplicatedStorage.ClientView.Run).start()
 	    require(game.ReplicatedStorage.ClientView.Run).stop()
 	Options: start({ map = "stormkeep", bots = 4, camera = true, maxAnimatedVertices = math.huge }).
-	ClientMatch.luau boots (server, map, bots, CL_Init, connect local:1, signon) with yields; then every Heartbeat
-	runs one host frame (server + client) and the screen update, which calls the backend's R_RenderView.
+	ClientMatch.luau boots (CL_Init, server, map, bots, connect local:1, signon) with yields; then every Heartbeat
+	runs one host frame (server + client: Host_Client_Frame's CL_UpdateScreen draws through both backends: the 3D
+	scene into Workspace.XonoticScene, the HUD (platform/render/draw2d.luau) into StarterGui.XonoticHUD.Canvas).
 	Attributes of Workspace.XonoticScene:
-	  Status, Error, BootSeconds, Frames, HostFrameMs (whole frame: server + client + backend, mean of 30),
-	  AnimatedVerticesPerFrame (mean of 30 frames), and the backend's own counters (written each R_RenderView):
+	  Status, Error, BootSeconds, Frames, HostFrameMs (whole frame: server + client + both backends, mean of 30),
+	  AnimatedVerticesPerFrame, Draw2DPicsPerFrame, Draw2DGlyphsPerFrame, Draw2DFillsPerFrame, Draw2DStringsPerFrame,
+	  Draw2DLinesPerFrame, Draw2DWritesPerFrame (GUI property writes) (means of 30 frames), and the 3D backend's own
+	  counters (written each R_RenderView):
 	  Entities, SceneEntities, MeshesBuilt, MeshRebuilds, AnimatedVertices, AnimatedVerticesTotal, FrameMs
 	  (backend time of the last R_RenderView), WorldParts, MissingTextures, PendingParts, PooledParts,
 	  MeshBudgetFailures, RenderViews.
@@ -26,6 +29,7 @@ local Run = {}
 local conn: RBXScriptConnection? = nil
 Run.running = false
 Run.backend = nil :: any
+Run.draw2d = nil :: any
 
 local function req(inst: Instance?): any
 	return (require :: any)(inst)
@@ -91,6 +95,12 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 			task.wait()
 			local render = req(renderModule)
 			local textures = req(renderModule:FindFirstChild("texture_assets"))
+			local draw2d = req(renderModule:FindFirstChild("draw2d"))
+			local gamegen = xonotic:FindFirstChild("game") :: Instance
+			local fonts = req(gamegen:FindFirstChild("fonts"))
+			task.wait()
+			local picsizes = req(gamegen:FindFirstChild("picsizes"))
+			task.wait()
 			local cam = workspace.CurrentCamera
 			local vp = cam.ViewportSize
 			ClientMatch.boot({
@@ -104,7 +114,7 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 				bots = if opts and opts.bots then opts.bots else 4,
 				vidwidth = math.max(1, math.floor(vp.X)),
 				vidheight = math.max(1, math.floor(vp.Y)),
-				updateScreen = "self",
+				updateScreen = "host",
 				onHostReady = function(engine: any)
 					-- platform/render before the map loads: the model loaders get their skin frames from it
 					Run.backend = render.install({
@@ -132,6 +142,46 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 					if opts and opts.maxAnimatedVertices then
 						Run.backend.scene.maxAnimatedVertices = opts.maxAnimatedVertices
 					end
+					-- the 2D backend (platform/render/draw2d.luau): a full-window canvas in a ScreenGui under
+					-- StarterGui (shown in the edit-mode viewport)
+					local StarterGui = game:GetService("StarterGui")
+					local old = StarterGui:FindFirstChild("XonoticHUD")
+					if old then
+						old:Destroy()
+					end
+					local gui = Instance.new("ScreenGui")
+					gui.Name = "XonoticHUD"
+					gui.IgnoreGuiInset = true
+					gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+					gui.ResetOnSpawn = false
+					local canvas = Instance.new("Frame")
+					canvas.Name = "Canvas"
+					canvas.Size = UDim2.fromScale(1, 1)
+					canvas.BackgroundTransparency = 1
+					canvas.BorderSizePixel = 0
+					canvas.Parent = gui
+					gui.Parent = StarterGui
+					Run.draw2d = draw2d.install({
+						root = canvas,
+						new = function(class: string): Instance
+							return Instance.new(class)
+						end,
+						viewport = function(): (number, number)
+							local s = canvas.AbsoluteSize
+							return s.X, s.Y
+						end,
+						udim2 = UDim2.new,
+						vector2 = Vector2.new,
+						color3 = Color3.new,
+						imageId = function(tex: any): string?
+							local id = textures[tex.name]
+							return if id then "rbxassetid://" .. tostring(id) else nil
+						end,
+						picsizes = picsizes,
+						fonts = fonts,
+						font = Font.fromEnum(Enum.Font.Gotham),
+						log = print,
+					})
 				end,
 			})
 			folder:SetAttribute("BootSeconds", os.clock() - t0)
@@ -144,6 +194,9 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 			local busy = false
 			local total, n = 0, 0
 			local lastanim = 0
+			local gl_draw = eng("gl_draw")
+			local last2d = table.clone(gl_draw.stats)
+			local lastwrites = Run.draw2d.writes
 			conn = RunService.Heartbeat:Connect(function(dt: number)
 				if busy or not Run.running then
 					return
@@ -164,6 +217,19 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 					local c = Run.backend.scene.counters
 					folder:SetAttribute("AnimatedVerticesPerFrame", (c.AnimatedVerticesTotal - lastanim) / n)
 					lastanim = c.AnimatedVerticesTotal
+					-- the 2D side per frame: engine/gl_draw.luau's primitive counts and draw2d's property writes
+					local st = gl_draw.stats
+					folder:SetAttribute("Draw2DPicsPerFrame", (st.pics + st.rotpics - last2d.pics - last2d.rotpics) / n)
+					folder:SetAttribute(
+						"Draw2DGlyphsPerFrame",
+						(st.glyphs + st.oldglyphs - last2d.glyphs - last2d.oldglyphs) / n
+					)
+					folder:SetAttribute("Draw2DFillsPerFrame", (st.fills - last2d.fills) / n)
+					folder:SetAttribute("Draw2DStringsPerFrame", (st.strings - last2d.strings) / n)
+					folder:SetAttribute("Draw2DLinesPerFrame", (st.lines - last2d.lines) / n)
+					folder:SetAttribute("Draw2DWritesPerFrame", (Run.draw2d.writes - lastwrites) / n)
+					last2d = table.clone(st)
+					lastwrites = Run.draw2d.writes
 					total, n = 0, 0
 				end
 				busy = false
