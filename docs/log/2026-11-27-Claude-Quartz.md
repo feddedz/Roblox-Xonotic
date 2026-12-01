@@ -551,4 +551,4 @@ tests/integration/cl_signon.test.luau.
   reviewer had listed the 9 fully transparent merged images as "probably pointless to upload"; they were
   left in the set (my decision: a transparent image looked harmless). That was the mistake. All 9 are now
   held in alpha-merge-review.tsv (4 of them were already uploaded and approved).
-- Not done: the remaining 773 base images; the merged-id table (texture_merged.luau) is still empty.
+- Not done: the remaining 773 base images; the merged-id table (texture_merged.luau) is still empty.- Later the same day the owner said to upload the rest: a local scan held 3 more blank-looking images (a 1x1 and two flat single-colour squares), then 770 images went up in 8 gated batches, all Approved. Totals: 1,470 merged uploads, 1,469 Approved, 1 Rejected. texture_merged.luau regenerated.

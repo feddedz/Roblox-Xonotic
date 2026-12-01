@@ -18,5 +18,6 @@ end
 
 add(require("./texture_merged_1"))
 add(require("./texture_merged_2"))
+add(require("./texture_merged_3"))
 
 return all
