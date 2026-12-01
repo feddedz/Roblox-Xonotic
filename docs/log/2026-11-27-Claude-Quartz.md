@@ -543,3 +543,12 @@ tests/integration/cl_signon.test.luau.
   #512, #605, #773, #941, #1367, #2404); textures/terrain01x/ground/goopit_norm's colour half is a moss
   picture, not a normal map (source data oddity).
 - Uploader gate added: `merged_review_held()`; a held image's identical duplicates are held too.
+## Upload of the reviewed base set (2026-12-01, owner: "k post it pls don't get me banned")
+- Gated uploader, batches of 100, `--set alpha-merge --roles base`: batch 1 alone first (100 ok, all approved),
+  then the rest. Batches 1-7 uploaded 700 images; the gate stopped in the 7th on
+  `gate: asset 102311624286025 REJECTED`. State read back afterwards: 699 Approved, 1 Rejected.
+- The rejected image is gfx/hud/luminos_xhair/ammo_current_bg: 4x4, fully transparent (69-byte PNG). The
+  reviewer had listed the 9 fully transparent merged images as "probably pointless to upload"; they were
+  left in the set (my decision: a transparent image looked harmless). That was the mistake. All 9 are now
+  held in alpha-merge-review.tsv (4 of them were already uploaded and approved).
+- Not done: the remaining 773 base images; the merged-id table (texture_merged.luau) is still empty.

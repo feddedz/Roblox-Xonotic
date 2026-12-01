@@ -206,8 +206,8 @@ env/stralenex8/darkblue_up.jpg	95345259815479	original		Approved/Active
 gfx/_hudsetup_mini.jpg	70662053058390	original		Approved/Active
 gfx/afterslime_mini.jpg	77989937813213	original		Approved/Active
 gfx/atelier_mini.jpg	86166072766385	original		Approved/Active
-gfx/blood.jpg	107322845251803	fixed4		not read
-gfx/blood_alpha.jpg	79188233120587	fixed4		not read
+gfx/blood.jpg	107322845251803	fixed4		Approved(gate)/?
+gfx/blood_alpha.jpg	79188233120587	fixed4		Approved(gate)/?
 gfx/blue.jpg	137173657688239	original		Approved/Active
 gfx/boil_mini.jpg	92913377157096	original		Approved/Active
 gfx/bromine_mini.jpg	104292190122578	original		Approved/Active
@@ -1561,10 +1561,10 @@ gfx/hud/luminos/dom_icon_red-highlighted.jpg	117753045533026	original		Approved/
 gfx/hud/luminos/dom_icon_red-highlighted_alpha.jpg	132025137973153	original		Approved/Active
 gfx/hud/luminos/dom_icon_red.jpg	109457152791927	original		Approved/Active
 gfx/hud/luminos/dom_icon_red_alpha.jpg	114471900967680	original		Approved/Active
-gfx/hud/luminos/dom_icon_yellow-highlighted.jpg	78604333956246	fixed4		not read
-gfx/hud/luminos/dom_icon_yellow-highlighted_alpha.jpg	73131119701276	fixed4		not read
-gfx/hud/luminos/dom_icon_yellow.jpg	89146260309562	fixed4		not read
-gfx/hud/luminos/dom_icon_yellow_alpha.jpg	98171391702710	fixed4		not read
+gfx/hud/luminos/dom_icon_yellow-highlighted.jpg	78604333956246	fixed4		Approved(gate)/?
+gfx/hud/luminos/dom_icon_yellow-highlighted_alpha.jpg	73131119701276	fixed4		Approved(gate)/?
+gfx/hud/luminos/dom_icon_yellow.jpg	89146260309562	fixed4		Approved(gate)/?
+gfx/hud/luminos/dom_icon_yellow_alpha.jpg	98171391702710	fixed4		Approved(gate)/?
 gfx/hud/luminos/flag_blue_carrying.jpg	126912057907651	original	gfx/hud/default/flag_blue_carrying.jpg	Approved/Active
 gfx/hud/luminos/flag_blue_carrying_alpha.jpg	114283998607142	original	gfx/hud/default/flag_blue_carrying_alpha.jpg	Approved/Active
 gfx/hud/luminos/flag_blue_lost.jpg	136292407486421	original	gfx/hud/default/flag_blue_lost.jpg	Approved/Active
@@ -1782,7 +1782,7 @@ gfx/hud/old/ammo_shells.jpg	102173316709481	original		Approved/Active
 gfx/hud/old/ammo_shells_alpha.jpg	134991512079855	original		Approved/Active
 gfx/hud/old/ammo_supercells.jpg	135073755613722	original	gfx/hud/old/ammo_cells.jpg	Approved/Active
 gfx/hud/old/ammo_supercells_alpha.jpg	86396092296364	original	gfx/hud/old/ammo_cells_alpha.jpg	Approved/Active
-gfx/hud/old/armor.jpg	96991822637000	fixed4		not read
+gfx/hud/old/armor.jpg	96991822637000	fixed4		Approved(gate)/?
 gfx/hud/old/armor_alpha.jpg	117880455318813	original		Approved/Active
 gfx/hud/old/armor_big.jpg	97834622077468	original		Approved/Active
 gfx/hud/old/armor_big_alpha.jpg	92176062747628	original		Approved/Active
@@ -1809,10 +1809,10 @@ gfx/hud/old/dom_icon_red-highlighted.jpg	111299023421294	original		Approved/Acti
 gfx/hud/old/dom_icon_red-highlighted_alpha.jpg	114444026156440	original		Approved/Active
 gfx/hud/old/dom_icon_red.jpg	74175830535237	original		Approved/Active
 gfx/hud/old/dom_icon_red_alpha.jpg	85893316704328	original		Approved/Active
-gfx/hud/old/dom_icon_yellow-highlighted.jpg	136998157399887	fixed4		not read
-gfx/hud/old/dom_icon_yellow-highlighted_alpha.jpg	138320664723634	fixed4		not read
-gfx/hud/old/dom_icon_yellow.jpg	132260470712903	fixed4		not read
-gfx/hud/old/dom_icon_yellow_alpha.jpg	110548916471855	fixed4		not read
+gfx/hud/old/dom_icon_yellow-highlighted.jpg	136998157399887	fixed4		Approved(gate)/?
+gfx/hud/old/dom_icon_yellow-highlighted_alpha.jpg	138320664723634	fixed4		Approved(gate)/?
+gfx/hud/old/dom_icon_yellow.jpg	132260470712903	fixed4		Approved(gate)/?
+gfx/hud/old/dom_icon_yellow_alpha.jpg	110548916471855	fixed4		Approved(gate)/?
 gfx/hud/old/flag_blue_carrying.jpg	100140144540422	original		Approved/Active
 gfx/hud/old/flag_blue_carrying_alpha.jpg	126599797682127	original		Approved/Active
 gfx/hud/old/flag_blue_lost.jpg	113048599598905	original		Approved/Active
@@ -1962,7 +1962,7 @@ gfx/hud/old/weapontuba_alpha.jpg	138765721060491	original		Approved/Active
 gfx/hud/old/weaponuzi.jpg	75398157576294	original		Approved/Active
 gfx/hud/old/weaponuzi_alpha.jpg	94014299385755	original		Approved/Active
 gfx/implosion_mini.jpg	129746239360584	original		Approved/Active
-gfx/leave_em_behind_mini.jpg	110487028103509	fixed4		not read
+gfx/leave_em_behind_mini.jpg	110487028103509	fixed4		Approved(gate)/?
 gfx/loading.jpg	71240200034349	original		Approved/Active
 gfx/loading_alpha.jpg	92147207252114	original		Approved/Active
 gfx/m_cc_pattern.jpg	140306208591950	original		Approved/Active
@@ -2185,7 +2185,7 @@ gfx/menu/luma/tooltip.jpg	89063332821456	original		Approved/Active
 gfx/menu/luma/tooltip_alpha.jpg	123973411705987	original		Approved/Active
 gfx/menu/luminos/background.jpg	74472672080976	original		Approved/Active
 gfx/menu/luminos/background_ingame.jpg	105884826566954	original	gfx/colors/black.jpg	Approved/Active
-gfx/menu/luminos/background_ingame_alpha.jpg	82155064608258	fixed4		not read
+gfx/menu/luminos/background_ingame_alpha.jpg	82155064608258	fixed4		Approved(gate)/?
 gfx/menu/luminos/background_ingame_l2.jpg	93137111588382	original		Approved/Active
 gfx/menu/luminos/background_ingame_l2_alpha.jpg	125167465192402	original		Approved/Active
 gfx/menu/luminos/background_l2.jpg	93137111588382	original	gfx/menu/luminos/background_ingame_l2.jpg	Approved/Active
@@ -3024,22 +3024,22 @@ models/ctf/glow_glow.jpg	138973599722814	original		Approved/Active
 models/desertfactory/textures/documents/document01.jpg	98343076901995	original		Approved/Active
 models/desertfactory/textures/documents/document02.jpg	107218622880563	original		Approved/Active
 models/desertfactory/textures/documents/document03.jpg	88219430919039	original		Approved/Active
-models/desertfactory/textures/documents/newspaper01.jpg	85031718267711	fixed4		not read
+models/desertfactory/textures/documents/newspaper01.jpg	85031718267711	fixed4		Approved(gate)/?
 models/desertfactory/textures/documents/newspaper02.jpg	72795467104851	original		Approved/Active
 models/desertfactory/textures/documents/newspaper03.jpg	75524500114454	original		Approved/Active
-models/desertfactory/textures/documents/note01.jpg	86682881458498	fixed4		not read
-models/desertfactory/textures/documents/note02.jpg	78497811861329	fixed4		not read
-models/desertfactory/textures/documents/note03.jpg	107180465368063	fixed4		not read
+models/desertfactory/textures/documents/note01.jpg	86682881458498	fixed4		Approved(gate)/?
+models/desertfactory/textures/documents/note02.jpg	78497811861329	fixed4		Approved(gate)/?
+models/desertfactory/textures/documents/note03.jpg	107180465368063	fixed4		Approved(gate)/?
 models/desertfactory/textures/documents/writing01.jpg	95952604746889	original		Approved/Active
-models/desertfactory/textures/documents/writing01_alpha.jpg	101575073844775	fixed4		not read
+models/desertfactory/textures/documents/writing01_alpha.jpg	101575073844775	fixed4		Approved(gate)/?
 models/desertfactory/textures/documents/writing02.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
-models/desertfactory/textures/documents/writing02_alpha.jpg	108075519791479	fixed4		not read
+models/desertfactory/textures/documents/writing02_alpha.jpg	108075519791479	fixed4		Approved(gate)/?
 models/desertfactory/textures/documents/writing03.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
 models/desertfactory/textures/documents/writing03_alpha.jpg	80787606790013	original		Approved/Active
 models/desertfactory/textures/documents/writing04.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
 models/desertfactory/textures/documents/writing04_alpha.jpg	77739989967198	original		Approved/Active
 models/desertfactory/textures/documents/writing05.jpg	101440678150466	original		Approved/Active
-models/desertfactory/textures/documents/writing05_alpha.jpg	114576540450765	fixed4		not read
+models/desertfactory/textures/documents/writing05_alpha.jpg	114576540450765	fixed4		Approved(gate)/?
 models/desertfactory/textures/metal/barrel01.jpg	140553569538581	original		Approved/Active
 models/desertfactory/textures/metal/barrel01_bulletholes.jpg	124883291002931	original		Approved/Active
 models/desertfactory/textures/metal/barrel01_top.jpg	96681006174514	original		Approved/Active
@@ -3076,11 +3076,11 @@ models/desertfactory/textures/shaders/light02.jpg	104088390598743	original		Appr
 models/desertfactory/textures/shaders/metal01-metal02.jpg	134442424952325	original		Approved/Active
 models/desertfactory/textures/shaders/sign_ladder_dirty.jpg	125706708834835	original		Approved/Active
 models/desertfactory/textures/shaders/vines01.jpg	121280078286918	original		Approved/Active
-models/desertfactory/textures/shaders/writing01.jpg	116658280428268	fixed4		not read
-models/desertfactory/textures/shaders/writing02.jpg	76266089616243	fixed4		not read
+models/desertfactory/textures/shaders/writing01.jpg	116658280428268	fixed4		Approved(gate)/?
+models/desertfactory/textures/shaders/writing02.jpg	76266089616243	fixed4		Approved(gate)/?
 models/desertfactory/textures/shaders/writing03.jpg	111950710209524	original		Approved/Active
 models/desertfactory/textures/shaders/writing04.jpg	138583261728167	original		Approved/Active
-models/desertfactory/textures/shaders/writing05.jpg	136142333854455	fixed4		not read
+models/desertfactory/textures/shaders/writing05.jpg	136142333854455	fixed4		Approved(gate)/?
 models/desertfactory/textures/signs/biohazard_dirty.jpg	87332199248666	original		Approved/Active
 models/desertfactory/textures/signs/exit_dirty.jpg	133059122376437	original		Approved/Active
 models/desertfactory/textures/signs/explosion_dirty.jpg	125172422839549	original		Approved/Active
@@ -3393,9 +3393,9 @@ models/race/checkpoint/innerring_gloss.jpg	113608295762962	original		Approved/Ac
 models/race/checkpoint/innerring_glow.jpg	79780380989901	original		Approved/Active
 models/race/checkpoint/light.jpg	133834543347764	original		Approved/Active
 models/race/checkpoint/light_glow.jpg	133834543347764	original	models/race/checkpoint/light.jpg	Approved/Active
-models/race/checkpoint/outerring.jpg	76154321317320	fixed4		not read
-models/race/checkpoint/outerring_bump.jpg	114643700368183	fixed4		not read
-models/race/checkpoint/outerring_gloss.jpg	83167338121381	fixed4		not read
+models/race/checkpoint/outerring.jpg	76154321317320	fixed4		Approved(gate)/?
+models/race/checkpoint/outerring_bump.jpg	114643700368183	fixed4		Approved(gate)/?
+models/race/checkpoint/outerring_gloss.jpg	83167338121381	fixed4		Approved(gate)/?
 models/relics/relic.jpg	108688262374593	original		Approved/Active
 models/relics/relic_gloss.jpg	95595326592006	original		Approved/Active
 models/relics/relic_glow.jpg	133827607594550	original		Approved/Active
@@ -3714,13 +3714,13 @@ models/trak/serverb5.jpg	131160892927630	original	models/trak/server.jpg	Approve
 models/trak/serverb5_glow.jpg	106696104835573	original		Approved/Active
 models/trak/serverb6.jpg	131160892927630	original	models/trak/server.jpg	Approved/Active
 models/trak/serverb6_glow.jpg	101982897095093	original		Approved/Active
-models/trak/tablet.jpg	92500176129471	fixed4		not read
+models/trak/tablet.jpg	92500176129471	fixed4		Approved(gate)/?
 models/trak/tablet_norm.jpg	98377339300274	original		Approved/Active
-models/trak/tablet_xon0.jpg	111678474142111	fixed4		not read
+models/trak/tablet_xon0.jpg	111678474142111	fixed4		Approved(gate)/?
 models/trak/tablet_xon0_norm.jpg	98377339300274	original	models/trak/tablet_norm.jpg	Approved/Active
 models/trak/tablet_xon1.jpg	138172084660203	original		Approved/Active
 models/trak/tablet_xon1_norm.jpg	98377339300274	original	models/trak/tablet_norm.jpg	Approved/Active
-models/trak/tablet_xon2.jpg	104628467365328	fixed4		not read
+models/trak/tablet_xon2.jpg	104628467365328	fixed4		Approved(gate)/?
 models/trak/tablet_xon2_norm.jpg	98377339300274	original	models/trak/tablet_norm.jpg	Approved/Active
 models/trak/tablet_xon3.jpg	91414291117812	fixed2		Approved/Active
 models/trak/tablet_xon3_norm.jpg	98377339300274	original	models/trak/tablet_norm.jpg	Approved/Active
@@ -3820,7 +3820,7 @@ models/vehicles/bumblebee_gloss.jpg	93288672919413	original		Approved/Active
 models/vehicles/bumblebee_glow.jpg	85870399026914	original		Approved/Active
 models/vehicles/bumblebee_norm.jpg	90502417797174	original		Approved/Active
 models/vehicles/bumblebee_pants.jpg	137137387664398	original		Approved/Active
-models/vehicles/rockets.jpg	131135773208925	fixed4		not read
+models/vehicles/rockets.jpg	131135773208925	fixed4		Approved(gate)/?
 models/vehicles/rockets_gloss.jpg	78362735069904	original		Approved/Active
 models/vehicles/rockets_glow.jpg	125292887213696	original		Approved/Active
 models/vehicles/rockets_reflect.jpg	128650486979553	original		Approved/Active
@@ -4060,7 +4060,7 @@ textures/alphamod/alpha_010.jpg	75211575123203	original		Approved/Active
 textures/alphamod/alpha_011.jpg	104344082411475	original		Approved/Active
 textures/alphamod/alpha_012.jpg	75161977219448	original		Approved/Active
 textures/alphamod/alpha_013.jpg	82897108133658	original		Approved/Active
-textures/alphamod/alpha_014.jpg	134479969955531	fixed4		not read
+textures/alphamod/alpha_014.jpg	134479969955531	fixed4		Approved(gate)/?
 textures/alphamod/alpha_015.jpg	98309888997654	original		Approved/Active
 textures/alphamod/alpha_016.jpg	101326745986928	original		Approved/Active
 textures/alphamod/alpha_017.jpg	106114487184158	original		Approved/Active
@@ -4115,7 +4115,7 @@ textures/alphamod/alpha_065.jpg	82138190252539	original		Approved/Active
 textures/alphamod/alpha_066.jpg	92150661623951	original		Approved/Active
 textures/alphamod/alpha_067.jpg	82097711355086	original		Approved/Active
 textures/alphamod/alpha_068.jpg	112179143230429	original		Approved/Active
-textures/alphamod/alpha_069.jpg	81136588844113	fixed4		not read
+textures/alphamod/alpha_069.jpg	81136588844113	fixed4		Approved(gate)/?
 textures/alphamod/alpha_070.jpg	129385843623417	original		Approved/Active
 textures/alphamod/alpha_071.jpg	89648451521679	original		Approved/Active
 textures/alphamod/alpha_072.jpg	75600760478268	original		Approved/Active
@@ -4134,7 +4134,7 @@ textures/alphamod/alpha_084.jpg	117761889362356	original		Approved/Active
 textures/alphamod/alpha_085.jpg	140149006248620	original		Approved/Active
 textures/alphamod/alpha_086.jpg	140180895381785	original		Approved/Active
 textures/alphamod/alpha_087.jpg	114993294859474	original		Approved/Active
-textures/alphamod/alpha_088.jpg	128313032120139	fixed4		not read
+textures/alphamod/alpha_088.jpg	128313032120139	fixed4		Approved(gate)/?
 textures/alphamod/alpha_089.jpg	78288704982727	original		Approved/Active
 textures/alphamod/alpha_090.jpg	75612864234864	original		Approved/Active
 textures/alphamod/alpha_091.jpg	131814451361483	original		Approved/Active
@@ -4168,7 +4168,7 @@ textures/base/mgrate.jpg	127005095024391	original		Approved/Active
 textures/base/mgrate_alpha.jpg	131750585354260	original		Approved/Active
 textures/base/red.jpg	110043910845887	original		Approved/Active
 textures/base/red_glow.jpg	110043910845887	original	textures/base/red.jpg	Approved/Active
-textures/bloodyskull.jpg	86212434586737	fixed4		not read
+textures/bloodyskull.jpg	86212434586737	fixed4		Approved(gate)/?
 textures/bloodyskull_alien.jpg	140121965423480	original		Approved/Active
 textures/bloodyskull_alien_glow.jpg	76125073888433	original		Approved/Active
 textures/bloodyskull_pants.jpg	95064597623468	original		Approved/Active
@@ -4176,7 +4176,7 @@ textures/bloodyskull_robot.jpg	124323444373219	original		Approved/Active
 textures/bloodyskull_robot_gloss.jpg	85875701688336	original		Approved/Active
 textures/bloodyskull_robot_glow.jpg	103717338633574	original		Approved/Active
 textures/bloodyskull_robot_pants.jpg	116571314469828	original		Approved/Active
-textures/cake/pipe1d_msg.jpg	117591910204618	fixed4		not read
+textures/cake/pipe1d_msg.jpg	117591910204618	fixed4		Approved(gate)/?
 textures/cake/pipe1d_msg_gloss.jpg	128126447659347	original		Approved/Active
 textures/cake/pipe1d_msg_norm.jpg	136851804155879	original		Approved/Active
 textures/cleanskull.jpg	128619183141701	original		Approved/Active
@@ -4188,7 +4188,7 @@ textures/cmp1-dm8/e8_base1.jpg	133044588763826	original		Approved/Active
 textures/cmp1-dm8/e8_mtlwall3b.jpg	111544476714629	original		Approved/Active
 textures/cmp1-dm8/e8beam01b.jpg	120656692854684	original		Approved/Active
 textures/cmp1-dm8/e8bolttrimb.jpg	118140523091472	original		Approved/Active
-textures/cmp1-dm8/e8circle_pur.jpg	99247300473735	fixed4		not read
+textures/cmp1-dm8/e8circle_pur.jpg	99247300473735	fixed4		Approved(gate)/?
 textures/cmp1-dm8/e8circle_pur_alpha.jpg	84486548284840	original		Approved/Active
 textures/cmp1-dm8/e8clangfloor.jpg	76033403860646	original		Approved/Active
 textures/cmp1-dm8/e8crete03.jpg	85386778383722	original		Approved/Active
@@ -4217,9 +4217,9 @@ textures/cmp1-dm8/e8tinylightpur_glow.jpg	105801733132288	original		Approved/Act
 textures/cmp1-dm8/e8trimlight2_pur.jpg	115114674902568	original		Approved/Active
 textures/cmp1-dm8/e8trimlight2_pur_glow.jpg	81806190191568	original		Approved/Active
 textures/cmp1-dm8/logo.jpg	133965145200033	original		Approved/Active
-textures/cockpit.jpg	104818230373208	fixed4		not read
+textures/cockpit.jpg	104818230373208	fixed4		Approved(gate)/?
 textures/cockpit_gloss.jpg	97442512969655	original		Approved/Active
-textures/cockpit_glow.jpg	131845903221367	fixed4		not read
+textures/cockpit_glow.jpg	131845903221367	fixed4		Approved(gate)/?
 textures/cockpit_reflect.jpg	106465190208713	original		Approved/Active
 textures/common/antiportal.jpg	95484991756274	original		Approved/Active
 textures/common/base1.jpg	80197157950294	original		Approved/Active
@@ -4260,11 +4260,11 @@ textures/common/warpzone/trans.jpg	133891263210179	original	gfx/crosshair31.jpg	
 textures/common/warpzone/trans_alpha.jpg	138137471635260	original	gfx/crosshair20_alpha.jpg	Approved/Active
 textures/common/waternodraw.jpg	134605026623290	original		Approved/Active
 textures/common/weapclip.jpg	77220448243168	original		Approved/Active
-textures/cp.jpg	73137878724293	fixed4		not read
-textures/cp_gloss.jpg	89697108404002	fixed4		not read
-textures/cp_glow.jpg	131084948692303	fixed4		not read
-textures/cp_norm.jpg	125277690023475	fixed4		not read
-textures/cp_norm_alpha.jpg	110672591444879	fixed4		not read
+textures/cp.jpg	73137878724293	fixed4		Approved(gate)/?
+textures/cp_gloss.jpg	89697108404002	fixed4		Approved(gate)/?
+textures/cp_glow.jpg	131084948692303	fixed4		Approved(gate)/?
+textures/cp_norm.jpg	125277690023475	fixed4		Approved(gate)/?
+textures/cp_norm_alpha.jpg	110672591444879	fixed4		Approved(gate)/?
 textures/crylink_new.jpg	123495906186600	original		Approved/Active
 textures/crylink_new_gloss.jpg	75170204000573	original		Approved/Active
 textures/crylink_new_gloss_alpha.jpg	112992085825416	original		Approved/Active
@@ -4299,22 +4299,22 @@ textures/decals/splatter05_alpha.jpg	97663242623311	fixed3		Approved(gate)/?
 textures/desertfactory_documents/document01.jpg	98343076901995	original	models/desertfactory/textures/documents/document01.jpg	Approved/Active
 textures/desertfactory_documents/document02.jpg	107218622880563	original	models/desertfactory/textures/documents/document02.jpg	Approved/Active
 textures/desertfactory_documents/document03.jpg	88219430919039	original	models/desertfactory/textures/documents/document03.jpg	Approved/Active
-textures/desertfactory_documents/newspaper01.jpg	85031718267711	fixed4	models/desertfactory/textures/documents/newspaper01.jpg	not read
+textures/desertfactory_documents/newspaper01.jpg	85031718267711	fixed4	models/desertfactory/textures/documents/newspaper01.jpg	Approved(gate)/?
 textures/desertfactory_documents/newspaper02.jpg	72795467104851	original	models/desertfactory/textures/documents/newspaper02.jpg	Approved/Active
 textures/desertfactory_documents/newspaper03.jpg	75524500114454	original	models/desertfactory/textures/documents/newspaper03.jpg	Approved/Active
-textures/desertfactory_documents/note01.jpg	86682881458498	fixed4	models/desertfactory/textures/documents/note01.jpg	not read
-textures/desertfactory_documents/note02.jpg	78497811861329	fixed4	models/desertfactory/textures/documents/note02.jpg	not read
-textures/desertfactory_documents/note03.jpg	107180465368063	fixed4	models/desertfactory/textures/documents/note03.jpg	not read
+textures/desertfactory_documents/note01.jpg	86682881458498	fixed4	models/desertfactory/textures/documents/note01.jpg	Approved(gate)/?
+textures/desertfactory_documents/note02.jpg	78497811861329	fixed4	models/desertfactory/textures/documents/note02.jpg	Approved(gate)/?
+textures/desertfactory_documents/note03.jpg	107180465368063	fixed4	models/desertfactory/textures/documents/note03.jpg	Approved(gate)/?
 textures/desertfactory_documents/writing01.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
-textures/desertfactory_documents/writing01_alpha.jpg	101575073844775	fixed4	models/desertfactory/textures/documents/writing01_alpha.jpg	not read
+textures/desertfactory_documents/writing01_alpha.jpg	101575073844775	fixed4	models/desertfactory/textures/documents/writing01_alpha.jpg	Approved(gate)/?
 textures/desertfactory_documents/writing02.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
-textures/desertfactory_documents/writing02_alpha.jpg	108075519791479	fixed4	models/desertfactory/textures/documents/writing02_alpha.jpg	not read
+textures/desertfactory_documents/writing02_alpha.jpg	108075519791479	fixed4	models/desertfactory/textures/documents/writing02_alpha.jpg	Approved(gate)/?
 textures/desertfactory_documents/writing03.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
 textures/desertfactory_documents/writing03_alpha.jpg	80787606790013	original	models/desertfactory/textures/documents/writing03_alpha.jpg	Approved/Active
 textures/desertfactory_documents/writing04.jpg	95952604746889	original	models/desertfactory/textures/documents/writing01.jpg	Approved/Active
 textures/desertfactory_documents/writing04_alpha.jpg	77739989967198	original	models/desertfactory/textures/documents/writing04_alpha.jpg	Approved/Active
 textures/desertfactory_documents/writing05.jpg	101440678150466	original	models/desertfactory/textures/documents/writing05.jpg	Approved/Active
-textures/desertfactory_documents/writing05_alpha.jpg	114576540450765	fixed4	models/desertfactory/textures/documents/writing05_alpha.jpg	not read
+textures/desertfactory_documents/writing05_alpha.jpg	114576540450765	fixed4	models/desertfactory/textures/documents/writing05_alpha.jpg	Approved(gate)/?
 textures/desertfactory_metal/barrel01.jpg	140553569538581	original	models/desertfactory/textures/metal/barrel01.jpg	Approved/Active
 textures/desertfactory_metal/barrel01_bulletholes.jpg	124883291002931	original	models/desertfactory/textures/metal/barrel01_bulletholes.jpg	Approved/Active
 textures/desertfactory_metal/barrel01_top.jpg	96681006174514	original	models/desertfactory/textures/metal/barrel01_top.jpg	Approved/Active
@@ -4369,11 +4369,11 @@ textures/desertfactory_shaders/sign_wires_clean.jpg	130230390053915	original		Ap
 textures/desertfactory_shaders/sign_wires_dirty.jpg	130711368412466	original		Approved(gate)/?
 textures/desertfactory_shaders/sky.jpg	74508637470678	original		Approved(gate)/?
 textures/desertfactory_shaders/vines01.jpg	121280078286918	original	models/desertfactory/textures/shaders/vines01.jpg	Approved/Active
-textures/desertfactory_shaders/writing01.jpg	116658280428268	fixed4	models/desertfactory/textures/shaders/writing01.jpg	not read
-textures/desertfactory_shaders/writing02.jpg	76266089616243	fixed4	models/desertfactory/textures/shaders/writing02.jpg	not read
+textures/desertfactory_shaders/writing01.jpg	116658280428268	fixed4	models/desertfactory/textures/shaders/writing01.jpg	Approved(gate)/?
+textures/desertfactory_shaders/writing02.jpg	76266089616243	fixed4	models/desertfactory/textures/shaders/writing02.jpg	Approved(gate)/?
 textures/desertfactory_shaders/writing03.jpg	111950710209524	original	models/desertfactory/textures/shaders/writing03.jpg	Approved/Active
 textures/desertfactory_shaders/writing04.jpg	138583261728167	original	models/desertfactory/textures/shaders/writing04.jpg	Approved/Active
-textures/desertfactory_shaders/writing05.jpg	136142333854455	fixed4	models/desertfactory/textures/shaders/writing05.jpg	not read
+textures/desertfactory_shaders/writing05.jpg	136142333854455	fixed4	models/desertfactory/textures/shaders/writing05.jpg	Approved(gate)/?
 textures/desertfactory_signs/above_clean.jpg	93823055236236	original		Approved(gate)/?
 textures/desertfactory_signs/above_clean_alpha.jpg	76564326139379	original		Approved(gate)/?
 textures/desertfactory_signs/above_dirty.jpg	95309675463549	fixed2		Approved(gate)/?
