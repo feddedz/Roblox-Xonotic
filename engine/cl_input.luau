@@ -19,9 +19,11 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces cl_input.c; GPLv2 or later
 	cl_input.hooks (nil = log NOT YET PORTED once): V_StopPitchDrift / V_StartPitchDrift (view.c), CL_VM_InputEvent
 	(csprogs.c), CL_UpdatePrydonCursor_View (the r_refdef.view matrix / frustum and CL_SelectTraceLine part of
 	CL_UpdatePrydonCursor, given cl.cmd).
+	The client movement prediction (cl_clientmovement_state_t, CL_ClientMovement_Unstick / UpdateStatus / Move /
+	Physics_Swim / CL_IsMoveInDirection / CL_GeomLerp / Physics_CPM_PM_Aircontrol / Physics_AdjustAirAccelQW /
+	Physics_PM_Accelerate / Physics_PM_AirAccelerate / Physics_Walk / PlayerMove / PlayerMove_Frame / Replay) is
+	ported whole and proven bit-exact against the C (tests/unit/clmove_ref.test.luau, tools/testgen/clmove_vectors.c).
 	NOT YET PORTED (hooks, log when reached):
-	CL_ClientMovement_* prediction (CL_ClientMovement_Unstick / UpdateStatus / Move / Physics_* / PlayerMove /
-	PlayerMove_Frame / Replay: cl_input.CL_ClientMovement_Replay calls hooks.CL_ClientMovement_Replay),
 	CL_RotateMoves (VM_CL_RotateMoves, csqc), QW_MSG_WriteDeltaUsercmd and the QuakeWorld branch of CL_SendMove,
 	the m_accelerate_power (expf / logf) branch of CL_Input.
 	State: engine/client.luau (cls, cl).
@@ -33,6 +35,8 @@ local cvar = require("./cvar")
 local cmd = require("./cmd")
 local keys = require("./keys")
 local libc = require("./_port/libc")
+local libm = require("./_port/libm")
+local mathlib = require("./mathlib")
 local netconn = require("./netconn")
 local prvm_edict = require("./prvm_edict")
 local R = require("./_port/f32").round
@@ -773,10 +777,8 @@ function cl_input.reg(var: string)
 	error("cl_input: no cvar_t " .. var, 0)
 end
 
--- ANGLEMOD(a) (mathlib.h): (((int) ((a) * (65536.0 / 360.0)) & 65535) * (360.0 / 65536))
-local function ANGLEMOD(a: number): number
-	return band(toint(a * (65536.0 / 360.0)), 65535) * (360.0 / 65536)
-end
+-- mathlib.h L84: #define ANGLEMOD(a) ((a) - 360.0 * floor((a) / 360.0)) (a double; stored to a float by its users)
+local ANGLEMOD = mathlib.ANGLEMOD
 
 --[[
 ================
@@ -1120,6 +1122,911 @@ local function CL_UpdatePrydonCursor()
 	hook("CL_UpdatePrydonCursor_View", "cl_input.c r_refdef.view / CL_SelectTraceLine part", c)
 end
 
+--[[
+	Client-side movement prediction (cl_input.c L865-1521, L1614-1721): the engine's own re-implementation of the
+	player physics (the server runs the QuakeC SV_PlayerPhysics). cl_clientmovement_state_t (client.h L2016-2042)
+	is a table with the C member names: { self = edict number or nil (NULL), origin, velocity, mins, maxs,
+	onground, crouched, watertype, waterlevel, waterjumptime (float), cmd = usercmd_t }. Every vec_t / float
+	result is rounded (D-004); trace_t.fraction / endpos and usercmd_t.frametime are double.
+]]
+-- cl_clientmovement_state_t s; memset(&s, 0, sizeof(s))
+function cl_input.cl_clientmovement_state_New(): any
+	return {
+		self = nil,
+		origin = { 0, 0, 0 },
+		velocity = { 0, 0, 0 },
+		mins = { 0, 0, 0 },
+		maxs = { 0, 0, 0 },
+		onground = false,
+		crouched = false,
+		watertype = 0,
+		waterlevel = 0,
+		waterjumptime = 0,
+		cmd = client.usercmd_New(),
+	}
+end
+
+-- world.h / bspfile.h / quakedef.h / client.h waterlevel_t
+local MOVE_NORMAL, MOVE_NOMONSTERS = 0, 1
+local SUPERCONTENTS_SOLID, SUPERCONTENTS_BODY, SUPERCONTENTS_PLAYERCLIP = 0x1, 0x20, 0x100
+local SUPERCONTENTS_SLIME, SUPERCONTENTS_LAVA = 0x4, 0x8
+local SUPERCONTENTS_LIQUIDSMASK = 0x2 + 0x4 + 0x8
+local MOVEFLAG_NOGRAVITYONGROUND, MOVEFLAG_GRAVITYUNAFFECTEDBYTICRATE = 2, 4
+local WATERLEVEL_NONE, WATERLEVEL_WETFEET, WATERLEVEL_SWIMMING, WATERLEVEL_SUBMERGED = 0, 1, 2, 3
+local STAT_HEALTH = 0
+local MOVEMASK = SUPERCONTENTS_SOLID + SUPERCONTENTS_BODY + SUPERCONTENTS_PLAYERCLIP
+local DotProduct = mathlib.DotProduct
+local sqrt, fabs = math.sqrt, math.abs
+
+-- engine/cl_collision.luau (resolved on first use: its require chain reaches host.luau)
+local clc: any = nil
+local function CLC(): any
+	if not clc then
+		clc = lazy("cl_collision")
+	end
+	return clc
+end
+-- collision_extendmovelength.value (collision.c; read each call, Collision_Init makes new cvar objects)
+local function extendmovelength(): number
+	return lazy("collision").cv.collision_extendmovelength.value
+end
+
+-- #define NUMOFFSETS 27, static vec3_t offsets[NUMOFFSETS] (L865-887)
+local NUMOFFSETS = 27
+local offsets = {
+	-- 1 no nudge (just return the original if this test passes)
+	{ 0.000, 0.000, 0.000 },
+	-- 6 simple nudges
+	{ 0.000, 0.000, 0.125 },
+	{ 0.000, 0.000, -0.125 },
+	{ -0.125, 0.000, 0.000 },
+	{ 0.125, 0.000, 0.000 },
+	{ 0.000, -0.125, 0.000 },
+	{ 0.000, 0.125, 0.000 },
+	-- 4 diagonal flat nudges
+	{ -0.125, -0.125, 0.000 },
+	{ 0.125, -0.125, 0.000 },
+	{ -0.125, 0.125, 0.000 },
+	{ 0.125, 0.125, 0.000 },
+	-- 8 diagonal upward nudges
+	{ -0.125, 0.000, 0.125 },
+	{ 0.125, 0.000, 0.125 },
+	{ 0.000, -0.125, 0.125 },
+	{ 0.000, 0.125, 0.125 },
+	{ -0.125, -0.125, 0.125 },
+	{ 0.125, -0.125, 0.125 },
+	{ -0.125, 0.125, 0.125 },
+	{ 0.125, 0.125, 0.125 },
+	-- 8 diagonal downward nudges
+	{ -0.125, 0.000, -0.125 },
+	{ 0.125, 0.000, -0.125 },
+	{ 0.000, -0.125, -0.125 },
+	{ 0.000, 0.125, -0.125 },
+	{ -0.125, -0.125, -0.125 },
+	{ 0.125, -0.125, -0.125 },
+	{ -0.125, 0.125, -0.125 },
+	{ 0.125, 0.125, -0.125 },
+}
+
+-- port: cl_input.c CL_ClientMovement_Unstick L889-904 @xonotic-v0.8.6
+local function CL_ClientMovement_Unstick(s: any): boolean
+	local cl = client.cl
+	local neworigin = { 0, 0, 0 }
+	for i = 1, NUMOFFSETS do
+		local o = offsets[i]
+		neworigin[1] = R(o[1] + s.origin[1])
+		neworigin[2] = R(o[2] + s.origin[2])
+		neworigin[3] = R(o[3] + s.origin[3])
+		if
+			not CLC().CL_TraceBox(
+				neworigin,
+				cl.playercrouchmins,
+				cl.playercrouchmaxs,
+				neworigin,
+				MOVE_NORMAL,
+				s.self,
+				SUPERCONTENTS_SOLID + SUPERCONTENTS_PLAYERCLIP,
+				0,
+				0,
+				extendmovelength(),
+				true,
+				true,
+				nil,
+				true
+			).startsolid
+		then
+			s.origin[1], s.origin[2], s.origin[3] = neworigin[1], neworigin[2], neworigin[3]
+			return true
+		end
+	end
+	-- if all offsets failed, give up
+	return false
+end
+cl_input.CL_ClientMovement_Unstick = CL_ClientMovement_Unstick
+
+-- CL_TracePoint(p, MOVE_NOMONSTERS, s->self, 0, 0, 0, true, false, NULL, false)
+local function tracepoint(p: { number }, s: any): any
+	return CLC().CL_TracePoint(p, MOVE_NOMONSTERS, s.self, 0, 0, 0, true, false, nil, false)
+end
+-- CL_TraceBox(a, s->mins, s->maxs, b, MOVE_NORMAL, s->self, SUPERCONTENTS_SOLID | SUPERCONTENTS_BODY |
+-- SUPERCONTENTS_PLAYERCLIP, 0, 0, collision_extendmovelength.value, true, true, NULL, true)
+local function tracemove(a: { number }, mins: { number }, maxs: { number }, b: { number }, s: any): any
+	return CLC().CL_TraceBox(
+		a,
+		mins,
+		maxs,
+		b,
+		MOVE_NORMAL,
+		s.self,
+		MOVEMASK,
+		0,
+		0,
+		extendmovelength(),
+		true,
+		true,
+		nil,
+		true
+	)
+end
+
+-- port: cl_input.c CL_ClientMovement_UpdateStatus L906-980 @xonotic-v0.8.6
+local function CL_ClientMovement_UpdateStatus(s: any)
+	local cl = client.cl
+	local f
+	local origin1, origin2 = { 0, 0, 0 }, { 0, 0, 0 }
+	local trace
+
+	-- make sure player is not stuck
+	CL_ClientMovement_Unstick(s)
+
+	-- set crouched
+	if s.cmd.crouch then
+		-- wants to crouch, this always works..
+		if not s.crouched then
+			s.crouched = true
+		end
+	else
+		-- wants to stand, if currently crouching we need to check for a
+		-- low ceiling first
+		if s.crouched then
+			trace = tracemove(s.origin, cl.playerstandmins, cl.playerstandmaxs, s.origin, s)
+			if not trace.startsolid then
+				s.crouched = false
+			end
+		end
+	end
+	local mn, mx =
+		if s.crouched then cl.playercrouchmins else cl.playerstandmins,
+		if s.crouched then cl.playercrouchmaxs else cl.playerstandmaxs
+	s.mins[1], s.mins[2], s.mins[3] = mn[1], mn[2], mn[3]
+	s.maxs[1], s.maxs[2], s.maxs[3] = mx[1], mx[2], mx[3]
+
+	-- set onground
+	origin1[1], origin1[2], origin1[3] = s.origin[1], s.origin[2], R(s.origin[3] + 1)
+	origin2[1], origin2[2], origin2[3] = s.origin[1], s.origin[2], R(s.origin[3] - 1) -- -2 causes clientside doublejump bug at above 150fps, raising that to 300fps :)
+	trace = tracemove(origin1, s.mins, s.maxs, origin2, s)
+	if trace.fraction < 1 and trace.plane.normal[3] > 0.7 then
+		s.onground = true
+
+		-- this code actually "predicts" an impact; so let's clip velocity first
+		local n = trace.plane.normal
+		f = DotProduct(s.velocity, n)
+		if f < 0 then -- only if moving downwards actually
+			local v = s.velocity
+			v[1] = R(v[1] + R(-f * n[1]))
+			v[2] = R(v[2] + R(-f * n[2]))
+			v[3] = R(v[3] + R(-f * n[3]))
+		end
+	else
+		s.onground = false
+	end
+
+	-- set watertype/waterlevel
+	origin1[1], origin1[2], origin1[3] = s.origin[1], s.origin[2], R(R(s.origin[3] + s.mins[3]) + 1)
+	s.waterlevel = WATERLEVEL_NONE
+	s.watertype = band(tracepoint(origin1, s).startsupercontents, SUPERCONTENTS_LIQUIDSMASK)
+	if s.watertype ~= 0 then
+		s.waterlevel = WATERLEVEL_WETFEET
+		origin1[3] = R(s.origin[3] + R(R(s.mins[3] + s.maxs[3]) * 0.5))
+		if band(tracepoint(origin1, s).startsupercontents, SUPERCONTENTS_LIQUIDSMASK) ~= 0 then
+			s.waterlevel = WATERLEVEL_SWIMMING
+			origin1[3] = R(s.origin[3] + 22)
+			if band(tracepoint(origin1, s).startsupercontents, SUPERCONTENTS_LIQUIDSMASK) ~= 0 then
+				s.waterlevel = WATERLEVEL_SUBMERGED
+			end
+		end
+	end
+
+	-- water jump prediction
+	if s.onground or s.velocity[3] <= 0 or s.waterjumptime <= 0 then
+		s.waterjumptime = 0
+	end
+end
+cl_input.CL_ClientMovement_UpdateStatus = CL_ClientMovement_UpdateStatus
+
+-- port: cl_input.c CL_ClientMovement_Move L982-1045 @xonotic-v0.8.6
+local function CL_ClientMovement_Move(s: any)
+	local cl = client.cl
+	local bump
+	local t -- double
+	local f
+	local neworigin = { 0, 0, 0 }
+	local currentorigin2 = { 0, 0, 0 }
+	local neworigin2 = { 0, 0, 0 }
+	local primalvelocity
+	local trace, trace2, trace3
+	CL_ClientMovement_UpdateStatus(s)
+	local v, o = s.velocity, s.origin
+	primalvelocity = { v[1], v[2], v[3] }
+	bump, t = 0, s.cmd.frametime
+	while bump < 8 and DotProduct(v, v) > 0 do
+		-- VectorMA(s->origin, t, s->velocity, neworigin): t is double
+		neworigin[1] = R(o[1] + t * v[1])
+		neworigin[2] = R(o[2] + t * v[2])
+		neworigin[3] = R(o[3] + t * v[3])
+		trace = tracemove(o, s.mins, s.maxs, neworigin, s)
+		if trace.fraction < 1 and trace.plane.normal[3] == 0 then
+			-- may be a step or wall, try stepping up
+			-- first move forward at a higher level
+			local stepz = R(o[3] + cl.movevars_stepheight)
+			currentorigin2[1], currentorigin2[2], currentorigin2[3] = o[1], o[2], stepz
+			neworigin2[1], neworigin2[2], neworigin2[3] = neworigin[1], neworigin[2], stepz
+			trace2 = tracemove(currentorigin2, s.mins, s.maxs, neworigin2, s)
+			if not trace2.startsolid then
+				-- then move down from there
+				local e2 = trace2.endpos
+				currentorigin2[1], currentorigin2[2], currentorigin2[3] = R(e2[1]), R(e2[2]), R(e2[3])
+				neworigin2[1], neworigin2[2], neworigin2[3] = R(e2[1]), R(e2[2]), o[3]
+				trace3 = tracemove(currentorigin2, s.mins, s.maxs, neworigin2, s)
+				-- accept the new trace if it made some progress
+				if
+					fabs(trace3.endpos[1] - trace.endpos[1]) >= 0.03125
+					or fabs(trace3.endpos[2] - trace.endpos[2]) >= 0.03125
+				then
+					trace = trace2
+					trace.endpos = { trace3.endpos[1], trace3.endpos[2], trace3.endpos[3] }
+				end
+			end
+		end
+
+		-- check if it moved at all
+		if trace.fraction >= 0.001 then
+			o[1], o[2], o[3] = R(trace.endpos[1]), R(trace.endpos[2]), R(trace.endpos[3])
+		end
+
+		-- check if it moved all the way
+		if trace.fraction == 1 then
+			break
+		end
+
+		-- this is only really needed for nogravityonground combined with gravityunaffectedbyticrate
+		-- <LordHavoc> I'm pretty sure I commented it out solely because it seemed redundant
+		-- this got commented out in a change that supposedly makes the code match QW better
+		-- so if this is broken, maybe put it in an if(cls.protocol != PROTOCOL_QUAKEWORLD) block
+		if trace.plane.normal[3] > 0.7 then
+			s.onground = true
+		end
+
+		t -= t * trace.fraction
+
+		local n = trace.plane.normal
+		f = DotProduct(v, n)
+		v[1] = R(v[1] + R(-f * n[1]))
+		v[2] = R(v[2] + R(-f * n[2]))
+		v[3] = R(v[3] + R(-f * n[3]))
+		bump += 1
+	end
+	if s.waterjumptime > 0 then
+		v[1], v[2], v[3] = primalvelocity[1], primalvelocity[2], primalvelocity[3]
+	end
+end
+
+-- AngleVectors of (0, yaw, 0) (VectorSet(yawangles, 0, s->cmd.viewangles[1], 0))
+local function yawvectors(s: any, forward: { number }, right: { number }?, up: { number }?)
+	mathlib.AngleVectors({ 0, s.cmd.viewangles[2], 0 }, forward, right, up)
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_Swim L1048-1141 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_Swim(s: any)
+	local cl = client.cl
+	local cls = client.cls
+	local wishspeed
+	local f
+	local wishvel = { 0, 0, 0 }
+	local wishdir = { 0, 0, 0 }
+	local v = s.velocity
+	local c = s.cmd
+
+	-- water jump only in certain situations
+	-- this mimics quakeworld code
+	if c.jump and s.waterlevel == 2 and v[3] >= -180 then
+		local forward = { 0, 0, 0 }
+		local spot = { 0, 0, 0 }
+		yawvectors(s, forward, nil, nil)
+		spot[1] = R(s.origin[1] + R(24 * forward[1]))
+		spot[2] = R(s.origin[2] + R(24 * forward[2]))
+		spot[3] = R(s.origin[3] + R(24 * forward[3]))
+		spot[3] = R(spot[3] + 8)
+		if tracepoint(spot, s).startsolid then
+			spot[3] = R(spot[3] + 24)
+			if not tracepoint(spot, s).startsolid then
+				v[1], v[2], v[3] = R(forward[1] * 50), R(forward[2] * 50), R(forward[3] * 50)
+				v[3] = 310
+				s.waterjumptime = 2
+				s.onground = false
+				c.canjump = false
+			end
+		end
+	end
+
+	if R(R(R(c.forwardmove * c.forwardmove) + R(c.sidemove * c.sidemove)) + R(c.upmove * c.upmove)) == 0 then
+		-- drift towards bottom
+		wishvel[1], wishvel[2], wishvel[3] = 0, 0, -60
+	else
+		-- swim
+		local forward, right, up = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }
+		-- calculate movement vector
+		mathlib.AngleVectors(c.viewangles, forward, right, up)
+		up[1], up[2], up[3] = 0, 0, 1
+		for i = 1, 3 do
+			wishvel[i] = R(R(R(c.forwardmove * forward[i]) + R(c.sidemove * right[i])) + R(c.upmove * up[i]))
+		end
+	end
+
+	-- split wishvel into wishspeed and wishdir
+	wishspeed = R(sqrt(DotProduct(wishvel, wishvel)))
+	if wishspeed ~= 0 then
+		local k = R(1 / wishspeed)
+		wishdir[1], wishdir[2], wishdir[3] = R(wishvel[1] * k), R(wishvel[2] * k), R(wishvel[3] * k)
+	else
+		wishdir[1], wishdir[2], wishdir[3] = 0.0, 0.0, 0.0
+	end
+	-- min(wishspeed, cl.movevars_maxspeed) * 0.7
+	wishspeed = R((if wishspeed < cl.movevars_maxspeed then wishspeed else cl.movevars_maxspeed) * 0.7)
+
+	if s.crouched then
+		wishspeed = R(wishspeed * 0.5)
+	end
+
+	if s.waterjumptime <= 0 then
+		-- water friction
+		f = R(1 - c.frametime * cl.movevars_waterfriction * (if cls.protocol == P.QUAKEWORLD then s.waterlevel else 1))
+		f = if f >= 0 then (if f < 1 then f else 1) else 0
+		v[1], v[2], v[3] = R(v[1] * f), R(v[2] * f), R(v[3] * f)
+
+		-- water acceleration
+		f = R(wishspeed - DotProduct(v, wishdir))
+		if f > 0 then
+			local a = cl.movevars_wateraccelerate * c.frametime * wishspeed -- double
+			f = R(if a < f then a else f)
+			v[1] = R(v[1] + R(f * wishdir[1]))
+			v[2] = R(v[2] + R(f * wishdir[2]))
+			v[3] = R(v[3] + R(f * wishdir[3]))
+		end
+
+		-- holding jump button swims upward slowly
+		if c.jump then
+			if band(s.watertype, SUPERCONTENTS_LAVA) ~= 0 then
+				v[3] = 50
+			elseif band(s.watertype, SUPERCONTENTS_SLIME) ~= 0 then
+				v[3] = 80
+			else
+				-- if (IS_NEXUIZ_DERIVED(gamemode)): GAME_XONOTIC
+				v[3] = 200
+			end
+		end
+	end
+
+	CL_ClientMovement_Move(s)
+end
+
+local RAD2DEG_K = R(180 / R(math.pi)) -- (180.0f / (float) M_PI)
+
+-- port: cl_input.c CL_IsMoveInDirection L1143-1154 @xonotic-v0.8.6
+local function CL_IsMoveInDirection(forward: number, side: number, angle: number): number
+	if forward == 0 and side == 0 then
+		return 0 -- avoid division by zero
+	end
+	angle = R(angle - libm.atan2(side, forward) * RAD2DEG_K)
+	angle = R((ANGLEMOD(R(angle + 180)) - 180) / 45)
+	if angle > 1 then
+		return 0
+	end
+	if angle < -1 then
+		return 0
+	end
+	return R(1 - fabs(angle))
+end
+
+-- port: cl_input.c CL_GeomLerp L1156-1173 @xonotic-v0.8.6
+local function CL_GeomLerp(a: number, lerp: number, b: number): number
+	if a == 0 then
+		if lerp < 1 then
+			return 0
+		else
+			return b
+		end
+	end
+	if b == 0 then
+		if lerp > 0 then
+			return 0
+		else
+			return a
+		end
+	end
+	return R(a * libm.pow(fabs(R(b / a)), lerp))
+end
+
+-- port: mathlib.c VectorNormalizeLength L763-780 @xonotic-v0.8.6
+local function VectorNormalizeLength(v: { number }): number
+	local length, ilength
+	length = R(R(R(v[1] * v[1]) + R(v[2] * v[2])) + R(v[3] * v[3]))
+	length = R(sqrt(length))
+	if length ~= 0 then
+		ilength = R(1 / length)
+		v[1] = R(v[1] * ilength)
+		v[2] = R(v[2] * ilength)
+		v[3] = R(v[3] * ilength)
+	end
+	return length
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_CPM_PM_Aircontrol L1175-1208 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_CPM_PM_Aircontrol(s: any, wishdir: { number }, wishspeed: number)
+	local cl = client.cl
+	local zspeed, speed, dot, k
+	local v = s.velocity
+
+	-- (#if 0: the forwardmove / sidemove test that doesn't play well with analog input)
+	k = R(32 * R(R(2 * CL_IsMoveInDirection(s.cmd.forwardmove, s.cmd.sidemove, 0)) - 1))
+	if k <= 0 then
+		return
+	end
+
+	local q = R(wishspeed / cl.movevars_maxairspeed)
+	k = R(k * (if q >= 0 then (if q < 1 then q else 1) else 0))
+
+	zspeed = v[3]
+	v[3] = 0
+	speed = VectorNormalizeLength(v)
+
+	dot = DotProduct(v, wishdir)
+
+	if dot > 0 then -- we can't change direction while slowing down
+		k = R(k * (libm.pow(dot, cl.movevars_aircontrol_power) * s.cmd.frametime))
+		local m = R(1 - R(dot * dot))
+		m = if 0 > m then 0 else m -- max(0, 1 - dot*dot)
+		local x = speed - cl.movevars_aircontrol_penalty * sqrt(m) * k / 32 -- double
+		speed = R(if 0 > x then 0 else x)
+		k = R(k * cl.movevars_aircontrol)
+		v[1] = R(R(speed * v[1]) + R(k * wishdir[1]))
+		v[2] = R(R(speed * v[2]) + R(k * wishdir[2]))
+		v[3] = R(R(speed * v[3]) + R(k * wishdir[3]))
+		mathlib.VectorNormalize(v)
+	end
+
+	v[1], v[2], v[3] = R(v[1] * speed), R(v[2] * speed), R(v[3] * speed)
+	v[3] = zspeed
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_AdjustAirAccelQW L1210-1216 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_AdjustAirAccelQW(accelqw: number, factor: number): number
+	local x = 1 - (1 - fabs(accelqw)) * factor -- double
+	return R((if accelqw < 0 then -1 else 1) * (if x >= 0.000001 then (if x < 1 then x else 1) else 0.000001))
+end
+
+-- bound(lo, x, hi) of floats (the C macro: the second operand on ties)
+local function fbound(lo: number, x: number, hi: number): number
+	return if x >= lo then (if x < hi then x else hi) else lo
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_PM_Accelerate L1218-1296 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_PM_Accelerate(
+	s: any,
+	wishdir: { number },
+	wishspeed: number,
+	wishspeed0: number,
+	accel: number,
+	accelqw: number,
+	stretchfactor: number,
+	sidefric: number,
+	speedlimit: number
+)
+	local cl = client.cl
+	local vel_straight
+	local vel_z
+	local vel_perpend = { 0, 0, 0 }
+	local step
+	local vel_xy
+	local vel_xy_current
+	local vel_xy_backward, vel_xy_forward
+	local speedclamp
+	local v = s.velocity
+	local frametime = s.cmd.frametime
+
+	if stretchfactor > 0 then
+		speedclamp = stretchfactor
+	elseif accelqw < 0 then
+		speedclamp = 1
+	else
+		speedclamp = -1 -- no clamping
+	end
+
+	if accelqw < 0 then
+		accelqw = -accelqw
+	end
+
+	if band(cl.moveflags, MOVEFLAG_Q2AIRACCELERATE) ~= 0 then
+		wishspeed0 = wishspeed -- don't need to emulate this Q1 bug
+	end
+
+	vel_straight = DotProduct(v, wishdir)
+	vel_z = v[3]
+	vel_xy = { v[1], v[2], v[3] }
+	vel_xy[3] = R(vel_xy[3] - vel_z)
+	for i = 1, 3 do
+		vel_perpend[i] = R(vel_xy[i] + R(-vel_straight * wishdir[i]))
+	end
+
+	step = R(accel * frametime * wishspeed0)
+
+	vel_xy_current = R(sqrt(DotProduct(vel_xy, vel_xy)))
+	if speedlimit > 0 then
+		local d = R(speedlimit - wishspeed)
+		accelqw = CL_ClientMovement_Physics_AdjustAirAccelQW(
+			accelqw,
+			R(R(speedlimit - fbound(wishspeed, vel_xy_current, speedlimit)) / (if 1 > d then 1 else d))
+		)
+	end
+	local qw1 = R(1 - accelqw)
+	vel_xy_forward = R(R(vel_xy_current + R(fbound(0, R(wishspeed - vel_xy_current), step) * accelqw)) + R(step * qw1))
+	vel_xy_backward = R(R(vel_xy_current - R(fbound(0, R(wishspeed + vel_xy_current), step) * accelqw)) - R(step * qw1))
+	if vel_xy_backward < 0 then
+		vel_xy_backward = 0 -- not that it REALLY occurs that this would cause wrong behaviour afterwards
+	end
+
+	vel_straight = R(R(vel_straight + R(fbound(0, R(wishspeed - vel_straight), step) * accelqw)) + R(step * qw1))
+
+	if sidefric < 0 and DotProduct(vel_perpend, vel_perpend) ~= 0 then
+		-- negative: only apply so much sideways friction to stay below the speed you could get by "braking"
+		local f, fmin
+		local x = 1 + frametime * wishspeed * sidefric -- double
+		f = R(if 0 > x then 0 else x)
+		fmin = R(
+			R(R(vel_xy_backward * vel_xy_backward) - R(vel_straight * vel_straight))
+				/ DotProduct(vel_perpend, vel_perpend)
+		)
+		-- assume: fmin > 1
+		-- vel_xy_backward*vel_xy_backward - vel_straight*vel_straight > vel_perpend*vel_perpend
+		-- vel_xy_backward*vel_xy_backward > vel_straight*vel_straight + vel_perpend*vel_perpend
+		-- vel_xy_backward*vel_xy_backward > vel_xy * vel_xy
+		-- obviously, this cannot be
+		if fmin <= 0 then
+			for i = 1, 3 do
+				vel_perpend[i] = R(vel_perpend[i] * f)
+			end
+		else
+			fmin = R(sqrt(fmin))
+			local m = if fmin > f then fmin else f
+			for i = 1, 3 do
+				vel_perpend[i] = R(vel_perpend[i] * m)
+			end
+		end
+	else
+		local x = 1 - frametime * wishspeed * sidefric -- double
+		local m = if 0 > x then 0 else x -- max(0, ...): a double scale
+		for i = 1, 3 do
+			vel_perpend[i] = R(vel_perpend[i] * m)
+		end
+	end
+
+	for i = 1, 3 do
+		v[i] = R(vel_perpend[i] + R(vel_straight * wishdir[i]))
+	end
+
+	if speedclamp >= 0 then
+		local vel_xy_preclamp
+		vel_xy_preclamp = R(sqrt(DotProduct(v, v)))
+		if vel_xy_preclamp > 0 then -- prevent division by zero
+			vel_xy_current = R(vel_xy_current + R(R(vel_xy_forward - vel_xy_current) * speedclamp))
+			if vel_xy_current < vel_xy_preclamp then
+				local q = R(vel_xy_current / vel_xy_preclamp)
+				v[1], v[2], v[3] = R(v[1] * q), R(v[2] * q), R(v[3] * q)
+			end
+		end
+	end
+
+	v[3] = R(v[3] + vel_z)
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_PM_AirAccelerate L1298-1347 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_PM_AirAccelerate(s: any, wishdir: { number }, wishspeed: number)
+	local cl = client.cl
+	local curvel, wishvel, acceldir, curdir = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }
+	local addspeed, accelspeed, curspeed
+	local dot
+	local v = s.velocity
+	local frametime = s.cmd.frametime
+
+	local airforwardaccel = cl.movevars_warsowbunny_airforwardaccel
+	local bunnyaccel = cl.movevars_warsowbunny_accel
+	local bunnytopspeed = cl.movevars_warsowbunny_topspeed
+	local turnaccel = cl.movevars_warsowbunny_turnaccel
+	local backtosideratio = cl.movevars_warsowbunny_backtosideratio
+
+	if wishspeed == 0 then
+		return
+	end
+
+	curvel[1], curvel[2], curvel[3] = v[1], v[2], v[3]
+	curvel[3] = 0
+	curspeed = R(sqrt(DotProduct(curvel, curvel)))
+
+	if wishspeed > R(curspeed * R(1.01)) then
+		local faccelspeed = R(curspeed + R(airforwardaccel * cl.movevars_maxairspeed) * frametime)
+		if faccelspeed < wishspeed then
+			wishspeed = faccelspeed
+		end
+	else
+		local f = R(R(bunnytopspeed - curspeed) / R(bunnytopspeed - cl.movevars_maxairspeed))
+		if f < 0 then
+			f = 0
+		end
+		wishspeed = R(
+			(if curspeed > cl.movevars_maxairspeed then curspeed else cl.movevars_maxairspeed)
+				+ R(R(bunnyaccel * f) * cl.movevars_maxairspeed) * frametime
+		)
+	end
+	for i = 1, 3 do
+		wishvel[i] = R(wishdir[i] * wishspeed)
+	end
+	for i = 1, 3 do
+		acceldir[i] = R(wishvel[i] - curvel[i])
+	end
+	addspeed = VectorNormalizeLength(acceldir)
+
+	accelspeed = R(R(turnaccel * cl.movevars_maxairspeed) --[[ wishspeed ]] * frametime)
+	if accelspeed > addspeed then
+		accelspeed = addspeed
+	end
+
+	if backtosideratio < R(1.0) then
+		mathlib.VectorNormalize2(curvel, curdir)
+		dot = DotProduct(acceldir, curdir)
+		if dot < 0 then
+			local k = R(-R(1.0 - backtosideratio) * dot)
+			for i = 1, 3 do
+				acceldir[i] = R(acceldir[i] + R(k * curdir[i]))
+			end
+		end
+	end
+
+	for i = 1, 3 do
+		v[i] = R(v[i] + R(accelspeed * acceldir[i]))
+	end
+end
+
+-- port: cl_input.c CL_ClientMovement_Physics_Walk L1349-1507 @xonotic-v0.8.6
+local function CL_ClientMovement_Physics_Walk(s: any)
+	local cl = client.cl
+	local cls = client.cls
+	local friction
+	local wishspeed
+	local addspeed
+	local accelspeed
+	local f
+	local gravity
+	local forward, right, up = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }
+	local wishvel = { 0, 0, 0 }
+	local wishdir = { 0, 0, 0 }
+	local trace
+	local v = s.velocity
+	local c = s.cmd
+
+	-- jump if on ground with jump button pressed but only if it has been
+	-- released at least once since the last jump
+	if c.jump then
+		if s.onground and (c.canjump or CV("cl_movement_track_canjump").integer == 0) then
+			v[3] = R(v[3] + cl.movevars_jumpvelocity)
+			s.onground = false
+			c.canjump = false
+		end
+	else
+		c.canjump = true
+	end
+
+	-- calculate movement vector
+	yawvectors(s, forward, right, up)
+	for i = 1, 3 do
+		wishvel[i] = R(R(c.forwardmove * forward[i]) + R(c.sidemove * right[i]))
+	end
+
+	-- split wishvel into wishspeed and wishdir
+	wishspeed = R(sqrt(DotProduct(wishvel, wishvel)))
+	if wishspeed ~= 0 then
+		local k = R(1 / wishspeed)
+		wishdir[1], wishdir[2], wishdir[3] = R(wishvel[1] * k), R(wishvel[2] * k), R(wishvel[3] * k)
+	else
+		wishdir[1], wishdir[2], wishdir[3] = 0.0, 0.0, 0.0
+	end
+	-- check if onground
+	if s.onground then
+		wishspeed = if wishspeed < cl.movevars_maxspeed then wishspeed else cl.movevars_maxspeed
+		if s.crouched then
+			wishspeed = R(wishspeed * 0.5)
+		end
+
+		-- apply edge friction
+		f = R(sqrt(R(R(v[1] * v[1]) + R(v[2] * v[2]))))
+		if f > 0 then
+			friction = cl.movevars_friction
+			if cl.movevars_edgefriction ~= 1 then
+				local neworigin2, neworigin3 = { 0, 0, 0 }, { 0, 0, 0 }
+				-- note: QW uses the full player box for the trace, and yet still
+				-- uses s->origin[2] + s->mins[2], which is clearly an bug, but
+				-- this mimics it for compatibility
+				local k = R(16 / f)
+				neworigin2[1] = R(s.origin[1] + R(v[1] * k))
+				neworigin2[2] = R(s.origin[2] + R(v[2] * k))
+				neworigin2[3] = R(s.origin[3] + s.mins[3])
+				neworigin3[1], neworigin3[2], neworigin3[3] = neworigin2[1], neworigin2[2], R(neworigin2[3] - 34)
+				if cls.protocol == P.QUAKEWORLD then
+					trace = tracemove(neworigin2, s.mins, s.maxs, neworigin3, s)
+				else
+					trace = CLC().CL_TraceLine(
+						neworigin2,
+						neworigin3,
+						MOVE_NORMAL,
+						s.self,
+						MOVEMASK,
+						0,
+						0,
+						extendmovelength(),
+						true,
+						true,
+						nil,
+						true,
+						false
+					)
+				end
+				if trace.fraction == 1 and not trace.startsolid then
+					friction = R(friction * cl.movevars_edgefriction)
+				end
+			end
+			-- apply ground friction
+			local stopspeed = cl.movevars_stopspeed
+			f = R(1 - c.frametime * friction * (if f < stopspeed then R(stopspeed / f) else 1))
+			f = if f > 0 then f else 0
+			v[1], v[2], v[3] = R(v[1] * f), R(v[2] * f), R(v[3] * f)
+		end
+		addspeed = R(wishspeed - DotProduct(v, wishdir))
+		if addspeed > 0 then
+			local a = cl.movevars_accelerate * c.frametime * wishspeed -- double
+			accelspeed = R(if a < addspeed then a else addspeed)
+			v[1] = R(v[1] + R(accelspeed * wishdir[1]))
+			v[2] = R(v[2] + R(accelspeed * wishdir[2]))
+			v[3] = R(v[3] + R(accelspeed * wishdir[3]))
+		end
+		gravity = R(R(cl.movevars_gravity * cl.movevars_entgravity) * c.frametime)
+		if band(cl.moveflags, MOVEFLAG_NOGRAVITYONGROUND) == 0 then
+			if band(cl.moveflags, MOVEFLAG_GRAVITYUNAFFECTEDBYTICRATE) ~= 0 then
+				v[3] = R(v[3] - R(gravity * 0.5))
+			else
+				v[3] = R(v[3] - gravity)
+			end
+		end
+		if cls.protocol == P.QUAKEWORLD then
+			v[3] = 0
+		end
+		if DotProduct(v, v) ~= 0 then
+			CL_ClientMovement_Move(s)
+		end
+		if band(cl.moveflags, MOVEFLAG_NOGRAVITYONGROUND) == 0 or not s.onground then
+			if band(cl.moveflags, MOVEFLAG_GRAVITYUNAFFECTEDBYTICRATE) ~= 0 then
+				v[3] = R(v[3] - R(gravity * 0.5))
+			end
+		end
+	else
+		if s.waterjumptime <= 0 then
+			-- apply air speed limit
+			local accel, wishspeed0, wishspeed2, accelqw, strafity
+			local accelerating
+
+			accelqw = cl.movevars_airaccel_qw
+			wishspeed0 = wishspeed
+			wishspeed = if wishspeed < cl.movevars_maxairspeed then wishspeed else cl.movevars_maxairspeed
+			if s.crouched then
+				wishspeed = R(wishspeed * 0.5)
+			end
+			accel = cl.movevars_airaccelerate
+
+			accelerating = DotProduct(v, wishdir) > 0
+			wishspeed2 = wishspeed
+
+			-- CPM: air control
+			if cl.movevars_airstopaccelerate ~= 0 then
+				local curdir = { v[1], v[2], 0 }
+				mathlib.VectorNormalize(curdir)
+				local d = -DotProduct(curdir, wishdir)
+				accel = R(accel + R(R(cl.movevars_airstopaccelerate - accel) * (if 0 > d then 0 else d)))
+			end
+			strafity = R(
+				CL_IsMoveInDirection(c.forwardmove, c.sidemove, -90)
+					+ CL_IsMoveInDirection(c.forwardmove, c.sidemove, 90)
+			) -- if one is nonzero, other is always zero
+			if cl.movevars_maxairstrafespeed ~= 0 then
+				local g = CL_GeomLerp(cl.movevars_maxairspeed, strafity, cl.movevars_maxairstrafespeed)
+				wishspeed = if wishspeed < g then wishspeed else g
+			end
+			if cl.movevars_airstrafeaccelerate ~= 0 then
+				accel = CL_GeomLerp(cl.movevars_airaccelerate, strafity, cl.movevars_airstrafeaccelerate)
+			end
+			if cl.movevars_airstrafeaccel_qw ~= 0 then
+				local qw = if strafity > 0.5 then cl.movevars_airstrafeaccel_qw else cl.movevars_airaccel_qw
+				accelqw = R(
+					(if qw >= 0 then 1 else -1)
+						* R(
+							1
+								- CL_GeomLerp(
+									R(1 - fabs(cl.movevars_airaccel_qw)),
+									strafity,
+									R(1 - fabs(cl.movevars_airstrafeaccel_qw))
+								)
+						)
+				)
+			end
+			-- !CPM
+
+			if cl.movevars_warsowbunny_turnaccel ~= 0 and accelerating and c.sidemove == 0 and c.forwardmove ~= 0 then
+				CL_ClientMovement_Physics_PM_AirAccelerate(s, wishdir, wishspeed2)
+			else
+				CL_ClientMovement_Physics_PM_Accelerate(
+					s,
+					wishdir,
+					wishspeed,
+					wishspeed0,
+					accel,
+					accelqw,
+					cl.movevars_airaccel_qw_stretchfactor,
+					R(cl.movevars_airaccel_sideways_friction / cl.movevars_maxairspeed),
+					cl.movevars_airspeedlimit_nonqw
+				)
+			end
+
+			if cl.movevars_aircontrol ~= 0 then
+				CL_ClientMovement_Physics_CPM_PM_Aircontrol(s, wishdir, wishspeed2)
+			end
+		end
+		gravity = R(R(cl.movevars_gravity * cl.movevars_entgravity) * c.frametime)
+		if band(cl.moveflags, MOVEFLAG_GRAVITYUNAFFECTEDBYTICRATE) ~= 0 then
+			v[3] = R(v[3] - R(gravity * 0.5))
+		else
+			v[3] = R(v[3] - gravity)
+		end
+		CL_ClientMovement_Move(s)
+		if band(cl.moveflags, MOVEFLAG_NOGRAVITYONGROUND) == 0 or not s.onground then
+			if band(cl.moveflags, MOVEFLAG_GRAVITYUNAFFECTEDBYTICRATE) ~= 0 then
+				v[3] = R(v[3] - R(gravity * 0.5))
+			end
+		end
+	end
+end
+
+-- port: cl_input.c CL_ClientMovement_PlayerMove L1509-1520 @xonotic-v0.8.6
+local function CL_ClientMovement_PlayerMove(s: any)
+	if not s.cmd.jump then
+		s.cmd.canjump = true
+	end
+	s.waterjumptime = R(s.waterjumptime - s.cmd.frametime)
+	CL_ClientMovement_UpdateStatus(s)
+	if s.waterlevel >= WATERLEVEL_SWIMMING then
+		CL_ClientMovement_Physics_Swim(s)
+	else
+		CL_ClientMovement_Physics_Walk(s)
+	end
+end
+cl_input.CL_ClientMovement_PlayerMove = CL_ClientMovement_PlayerMove
+
 -- port: cl_input.c CL_UpdateMoveVars L1523-1612 @xonotic-v0.8.6
 function cl_input.CL_UpdateMoveVars()
 	local cl = client.cl
@@ -1220,9 +2127,121 @@ function cl_input.CL_UpdateMoveVars()
 	end
 end
 
--- CL_ClientMovement_Replay (cl_input.c L1635-1721): client-side movement prediction, NOT YET PORTED (hook)
+-- port: cl_input.c CL_ClientMovement_PlayerMove_Frame L1614-1633 @xonotic-v0.8.6
+function cl_input.CL_ClientMovement_PlayerMove_Frame(s: any)
+	-- if a move is more than 50ms, do it as two moves (matching qwsv)
+	if s.cmd.frametime > 0.0005 then
+		if s.cmd.frametime > 0.05 then
+			s.cmd.frametime /= 2
+			CL_ClientMovement_PlayerMove(s)
+		end
+		CL_ClientMovement_PlayerMove(s)
+	else
+		-- we REALLY need this handling to happen, even if the move is not executed
+		if not s.cmd.jump then
+			s.cmd.canjump = true
+		end
+	end
+end
+
+-- port: cl_input.c CL_ClientMovement_Replay L1635-1721 @xonotic-v0.8.6
 function cl_input.CL_ClientMovement_Replay()
-	hook("CL_ClientMovement_Replay", "cl_input.c prediction")
+	local cl = client.cl
+	local cls = client.cls
+	local i
+	local totalmovemsec -- double
+	local s
+
+	local mv = cl.mvelocity[1]
+	cl.movement_velocity[1], cl.movement_velocity[2], cl.movement_velocity[3] = mv[1], mv[2], mv[3]
+
+	if cl.movement_predicted and not cl.movement_replay then
+		return
+	end
+
+	if CV("cl_movement_replay").integer == 0 then
+		return
+	end
+
+	-- set up starting state for the series of moves
+	s = cl_input.cl_clientmovement_state_New()
+	local org = cl.entities[cl.playerentity].state_current.origin
+	s.origin[1], s.origin[2], s.origin[3] = org[1], org[2], org[3]
+	s.velocity[1], s.velocity[2], s.velocity[3] = mv[1], mv[2], mv[3]
+	s.crouched = true -- will be updated on first move
+
+	totalmovemsec = 0
+	for k = 0, CL_MAX_USERCMDS - 1 do
+		if cl.movecmd[k + 1].sequence > cls.servermovesequence then
+			totalmovemsec += cl.movecmd[k + 1].msec
+		end
+	end
+	cl.movement_predicted = totalmovemsec >= CV("cl_movement_minping").value
+		and cls.servermovesequence ~= 0
+		and (
+			CV("cl_movement").integer ~= 0
+			and not cls.demoplayback
+			and cls.signon == SIGNONS
+			and stat(STAT_HEALTH) > 0
+			and cl.intermission == 0
+		)
+	if cl.movement_predicted then
+		-- replay the input queue to predict current location
+		-- note: this relies on the fact there's always one queue item at the end
+
+		-- find how many are still valid
+		i = 0
+		while i < CL_MAX_USERCMDS do
+			if cl.movecmd[i + 1].sequence <= cls.servermovesequence then
+				break
+			end
+			i += 1
+		end
+		-- now walk them in oldest to newest order
+		i -= 1
+		while i >= 0 do
+			client.usercmd_Copy(s.cmd, cl.movecmd[i + 1])
+			if i < CL_MAX_USERCMDS - 1 then
+				s.cmd.canjump = cl.movecmd[i + 2].canjump
+			end
+
+			cl_input.CL_ClientMovement_PlayerMove_Frame(s)
+
+			cl.movecmd[i + 1].canjump = s.cmd.canjump
+			i -= 1
+		end
+		CL_ClientMovement_UpdateStatus(s)
+	else
+		-- get the first movement queue entry to know whether to crouch and such
+		client.usercmd_Copy(s.cmd, cl.movecmd[1])
+	end
+
+	if not cls.demoplayback then -- for bob, speedometer
+		cl.movement_replay = false
+		-- update the interpolation target position and velocity
+		cl.movement_origin[1], cl.movement_origin[2], cl.movement_origin[3] = s.origin[1], s.origin[2], s.origin[3]
+		cl.movement_velocity[1], cl.movement_velocity[2], cl.movement_velocity[3] =
+			s.velocity[1], s.velocity[2], s.velocity[3]
+	end
+
+	-- update the onground flag if appropriate
+	if cl.movement_predicted then
+		-- when predicted we simply set the flag according to the UpdateStatus
+		cl.onground = s.onground
+	else
+		-- when not predicted, cl.onground is cleared by cl_parse.c each time
+		-- an update packet is received, but can be forced on here to hide
+		-- server inconsistencies in the onground flag
+		-- (which mostly occur when stepping up stairs at very high framerates
+		--  where after the step up the move continues forward and not
+		--  downward so the ground is not detected)
+		--
+		-- such onground inconsistencies can cause jittery gun bobbing and
+		-- stair smoothing, so we set onground if UpdateStatus says so
+		if s.onground then
+			cl.onground = true
+		end
+	end
 end
 
 -- port: cl_input.c CL_NewFrameReceived L1765-1772 @xonotic-v0.8.6

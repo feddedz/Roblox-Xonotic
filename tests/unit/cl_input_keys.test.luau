@@ -16,7 +16,6 @@ local fs = require("../../engine/fs")
 local f32 = require("../../engine/_port/f32")
 local host = require("../../engine/host")
 local keys = require("../../engine/keys")
-local libc = require("../../engine/_port/libc")
 local vid_shared = require("../../engine/vid_shared")
 local input = require("../../platform/input")
 
@@ -202,7 +201,7 @@ return function(ctx: t.Ctx)
 	cl_input.CL_Input()
 	t.eq(ctx, cl_input.cl_ignoremousemoves, 0, "two frames ignored")
 	local function anglemod(a: number): number
-		return R(bit32.band(libc.toint(a * (65536.0 / 360.0)), 65535) * (360.0 / 65536))
+		return R(a - 360.0 * math.floor(a / 360.0)) -- mathlib.h L84 ANGLEMOD, stored to a float
 	end
 	local function expectyaw(y0: number, mx: number): number
 		local myaw = cvar.Cvar_FindVar("m_yaw").value

@@ -53,3 +53,6 @@
 941	p030	-	gfx/menu/xaw/checkmark		hold	fully transparent merged image (source mask all black): Roblox rejected such an image (#605) on 2026-12-01; do not upload empty images		
 1367	p043	-	textures/map_glowplant/biolumi2_red_qei		hold	fully transparent merged image (source mask all black): Roblox rejected such an image (#605) on 2026-12-01; do not upload empty images		
 2404	p076	-	textures/evil8_trim/e8basictrim_blue_norm		hold	fully transparent merged image (source mask all black): Roblox rejected such an image (#605) on 2026-12-01; do not upload empty images		
+708	p023	-	gfx/menu/luma/background_ingame		hold	blank-looking image (1x1 pixel, or one flat colour with uniform alpha): held after Roblox rejected an empty image on 2026-12-01 (G-068); not uploaded		
+1373	p043	-	textures/map_go/pipe1_blue		hold	blank-looking image (1x1 pixel, or one flat colour with uniform alpha): held after Roblox rejected an empty image on 2026-12-01 (G-068); not uploaded		
+1374	p043	-	textures/map_go/pipe1_red		hold	blank-looking image (1x1 pixel, or one flat colour with uniform alpha): held after Roblox rejected an empty image on 2026-12-01 (G-068); not uploaded		

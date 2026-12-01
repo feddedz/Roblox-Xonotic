@@ -109,6 +109,9 @@ return function(ctx: t.Ctx)
 		end,
 		roblox = R,
 		textures = { ["particles/particlefont.jpg"] = 123, ["particles/particlefont_alpha.jpg"] = 124 },
+		-- this section tests the case with NO merged upload: an explicit empty table, not the real
+		-- platform/render/texture_merged.luau (which has ids since the 2026-12-01 upload)
+		merged = { ids = {}, hasalpha = {} },
 		quadsPerMesh = 4,
 		log = function(s: string)
 			table.insert(logs, s)

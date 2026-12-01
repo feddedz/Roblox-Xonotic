@@ -471,11 +471,99 @@ return function(ctx: t.Ctx)
 	end
 	print("  before firing: " .. weapons())
 
+	-- M5-PREDICT: the engine's client movement prediction (CL_ClientMovement_Replay) against the server's player.
+	-- Xonotic's CSQC predicts the player itself: csqcmodel/cl_player.qc CSQCPlayer_PostUpdate sets
+	-- cl_movement_replay 0 (cvar_settemp) whenever the server's player entity arrives, so in the game the engine's
+	-- replay returns at its `!cl_movement_replay.integer` test, as in C; and the player is a CSQC entity
+	-- (ACTIVE_SHARED), so cl.entities[cl.playerentity].state_current is not updated either. To measure the ported
+	-- prediction anyway, after every frame the test runs one extra CL_ClientMovement_Replay as a client one frame
+	-- behind would: cl_movement_replay forced to 1, the starting state = the server's player (origin, velocity)
+	-- of the previous frame, cls.servermovesequence = the previous frame's ack, so the last move the server ran
+	-- (and the newest, still empty slot) is replayed through the engine's C physics; the predicted origin is
+	-- compared with the server's origin after the QuakeC physics ran that move. Everything the extra call changes
+	-- is restored, so the game does not see it.
+	local pstats: { [string]: { n: number, sum: number, max: number, pred: number, maxspeed: number } } = {}
+	local porder: { string } = {}
+	local prev: any = nil
+	local replaycv = cvar.Cvar_FindVar("cl_movement_replay")
+	print(
+		string.format(
+			"  cl_movement %d, cl_movement_replay %d (Xonotic's CSQC set it), cl.playerentity %d",
+			cvar.Cvar_FindVar("cl_movement").integer,
+			replaycv.integer,
+			cl.playerentity
+		)
+	)
+	local function track(phase: string?)
+		local so, sv3 = fv("origin"), fv("velocity")
+		local now = { origin = so, velocity = sv3, seq = cls.servermovesequence }
+		if phase and prev then
+			-- save
+			local pe = cl.entities[cl.playerentity].state_current
+			local saved = {
+				origin = table.clone(pe.origin),
+				mvel = table.clone(cl.mvelocity[1]),
+				seq = cls.servermovesequence,
+				rint = replaycv.integer,
+				rval = replaycv.value,
+				morigin = table.clone(cl.movement_origin),
+				mvelocity = table.clone(cl.movement_velocity),
+				predicted = cl.movement_predicted,
+				replay = cl.movement_replay,
+				onground = cl.onground,
+				canjump = {} :: { boolean },
+			}
+			for i = 1, client.CL_MAX_USERCMDS do
+				saved.canjump[i] = cl.movecmd[i].canjump
+			end
+			-- the client one frame behind
+			local function set3(d: { number }, s: { number })
+				d[1], d[2], d[3] = s[1], s[2], s[3]
+			end
+			set3(pe.origin, prev.origin)
+			set3(cl.mvelocity[1], prev.velocity)
+			cls.servermovesequence = prev.seq
+			replaycv.integer, replaycv.value = 1, 1
+			cl.movement_replay = true
+			cl_input.CL_ClientMovement_Replay()
+			local mo = cl.movement_origin
+			local dx, dy, dz = mo[1] - so[1], mo[2] - so[2], mo[3] - so[3]
+			local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+			local st = pstats[phase]
+			if not st then
+				st = { n = 0, sum = 0, max = 0, pred = 0, maxspeed = 0 }
+				pstats[phase] = st
+				table.insert(porder, phase)
+			end
+			st.n += 1
+			st.sum += d
+			st.max = math.max(st.max, d)
+			st.maxspeed = math.max(st.maxspeed, math.sqrt(sv3[1] * sv3[1] + sv3[2] * sv3[2] + sv3[3] * sv3[3]))
+			if cl.movement_predicted then
+				st.pred += 1
+			end
+			-- restore
+			set3(pe.origin, saved.origin)
+			set3(cl.mvelocity[1], saved.mvel)
+			cls.servermovesequence = saved.seq
+			replaycv.integer, replaycv.value = saved.rint, saved.rval
+			set3(cl.movement_origin, saved.morigin)
+			set3(cl.movement_velocity, saved.mvelocity)
+			cl.movement_predicted, cl.movement_replay, cl.onground = saved.predicted, saved.replay, saved.onground
+			for i = 1, client.CL_MAX_USERCMDS do
+				cl.movecmd[i].canjump = saved.canjump[i]
+			end
+		end
+		prev = now
+	end
+	track(nil)
+
 	-- forward
 	local o0, a0 = fv("origin"), fv("v_angle")
 	keys.Key_Event(kfwd, kfwd, true)
 	for i = 1, 60 do
 		frame()
+		track("walking")
 		if i == 30 then
 			local sc = svs.clients[slot]
 			print(
@@ -496,6 +584,7 @@ return function(ctx: t.Ctx)
 	keys.Key_Event(kfwd, 0, false)
 	for _ = 1, 5 do
 		frame()
+		track("walking")
 	end
 	local o1 = fv("origin")
 	local dx, dy = o1[1] - o0[1], o1[2] - o0[2]
@@ -523,6 +612,7 @@ return function(ctx: t.Ctx)
 	)
 	for _ = 1, 10 do
 		frame()
+		track("turning")
 	end
 	local turned = (yaw0 - cl.viewangles[2]) % 360
 	local sva = fv("v_angle")
@@ -667,11 +757,13 @@ return function(ctx: t.Ctx)
 	end
 
 	-- jump
+	track(nil) -- (the firing frames were not tracked: the previous frame's server state is the current one)
 	local z0 = fv("origin")[3]
 	local maxz, maxvz = z0, -1e9
 	keys.Key_Event(kjump, 32, true)
 	for _ = 1, 20 do
 		frame()
+		track("jumping")
 		maxz = math.max(maxz, fv("origin")[3])
 		maxvz = math.max(maxvz, fv("velocity")[3])
 	end
@@ -692,6 +784,7 @@ return function(ctx: t.Ctx)
 	local setangles, sfx = 0, 0
 	for _ = 1, 200 do
 		frame()
+		track(if sfx < 40 then "landing" else "idle")
 		if cl.fixangle[1] then
 			setangles += 1
 		end
@@ -699,6 +792,30 @@ return function(ctx: t.Ctx)
 	end
 	print(string.format("  svc_setangle while playing: %d of %d frames", setangles, sfx))
 	t.ok(ctx, setangles <= 2, "svc_setangle is not sent every frame while playing: " .. setangles .. " of 200")
+
+	-- the prediction tolerance: on loopback with one move per frame the server has applied every move but the
+	-- newest unacknowledged one, so the predicted origin may lead the server's by at most one frame of movement
+	-- (the replay of that move), i.e. speed * frametime; 1 unit is added for the QuakeC physics (SV_PlayerPhysics)
+	-- differing from the engine's C re-implementation within that one move
+	for _, phase in porder do
+		local st = pstats[phase]
+		local tol = st.maxspeed * ticrate + 1
+		print(
+			string.format(
+				"  prediction %-8s %3d frames (%3d predicted): predicted vs server origin max %.4f mean %.4f units (tolerance %.2f = max speed %.1f * frametime %.4f + 1)",
+				phase,
+				st.n,
+				st.pred,
+				st.max,
+				st.sum / st.n,
+				tol,
+				st.maxspeed,
+				ticrate
+			)
+		)
+		t.ok(ctx, st.pred == st.n, `prediction ran (cl.movement_predicted) in every {phase} frame: {st.pred} of {st.n}`)
+		t.ok(ctx, st.max <= tol, `predicted origin within one frame of movement while {phase}: max {st.max} > {tol}`)
+	end
 
 	-- client-side gibs (Xonotic's TossGib of common/effects/qc/gibs.qc, called in the client QuakeC as a
 	-- net_gibsplash does): MOVETYPE_BOUNCE edicts the client QC moves with its own physics (Gib_Draw ->
