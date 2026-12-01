@@ -51,9 +51,10 @@ end
 
 -- Host_Init (host.c L1162-1390), dedicated path, up to the first Cbuf_Execute after the config text.
 -- opts.com_argv: command line (default { "xonotic-dedicated" }); opts.maxclients: like `-dedicated N`.
--- opts.client: the host will become a client (a listen server): the client part of Host_Init that precedes the
--- configs runs at its C place (host.c L1283-1300): VID_Shared_Init and Key_Init, so the configs' bind lines make
--- bindings; CL_Init (which needs cls.state) stays the caller's, after this.
+-- opts.client: a non-dedicated host (a listen server with its client): Host_ServerOptions leaves cls.state
+-- ca_disconnected and the client part of Host_Init that precedes the configs runs at its C place (host.c
+-- L1283-1300: Palette_Init, VID_Shared_Init, Render_Init, Key_Init, CL_Init), so the configs set the client cvars
+-- and make the bindings; a later `map` then opens the loopback port and connects the local client (Host_Map_f).
 function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: number?, client: boolean? }?)
 	cvar.reset()
 	cmd.reset()
@@ -101,21 +102,37 @@ function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: num
 	-- FS_Rescan (fs.c L1440-1490): gamedir list, registered
 	cvar.Cvar_SetQuick(host.cv.cvar_fs_gamedir, "data")
 	-- (gfx/pop.lmp is not in Xonotic, so `registered` stays 0)
-	-- Host_ServerOptions (host.c): no client in a dedicated server -> ca_dedicated
+	-- Host_ServerOptions (host.c L178-226): no client in a dedicated server -> ca_dedicated; with a client
+	-- (opts.client, cl_available) -> ca_disconnected, sv_public untouched, and svs.maxclients stays the general
+	-- default 8 for Xonotic (IS_NEXUIZ_DERIVED: no singleplayer default); opts.maxclients plays `-dedicated N` /
+	-- `-listen N`
 	local maxclients = (opts and opts.maxclients) or 8
-	cvar.Cvar_SetValue("sv_public", 1)
+	if opts and opts.client then
+		client.cls.state = client.ca_disconnected
+		client.CL_StateChanged()
+	else
+		cvar.Cvar_SetValue("sv_public", 1)
+	end
 	maxclients = math.clamp(maxclients, 1, MAX_SCOREBOARD)
 	host.svs.maxclients, host.svs.maxclients_next = maxclients, maxclients
 	if maxclients > 1 and host.cv.deathmatch.integer == 0 and host.cv.coop.integer == 0 then
 		cvar.Cvar_SetValueQuick(host.cv.deathmatch, 1)
 	end
 	if opts and opts.client then
-		-- Host_Init's client part (host.c L1283-1300): VID_Shared_Init(); ...; Key_Init(); (CL_Init: see above)
+		-- Host_Init's client part (host.c L1283-1300), before Cmd_SaveInitState and the configs, so the configs
+		-- find every client cvar, command and key binding: R_Modules_Init(); Palette_Init(); (MR_Init_Commands: no
+		-- menu VM) VID_Shared_Init(); (VID_Init: the platform's) Render_Init(); (S_Init, CDAudio_Init: no sound)
+		-- Key_Init(); CL_Init();
+		local render: any = (require :: any)("./render")
+		render.Palette_Init()
 		local vid_shared: any = (require :: any)("./vid_shared")
 		vid_shared.VID_Shared_Init()
+		render.Render_Init()
 		local keys: any = (require :: any)("./keys")
 		keys.reset_state()
 		keys.Key_Init()
+		local cl_main: any = (require :: any)("./cl_main")
+		cl_main.CL_Init()
 	end
 	cmd.Cmd_SaveInitState()
 	-- Host_AddConfigText (host.c L317-329), default branch

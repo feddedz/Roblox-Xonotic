@@ -15,12 +15,14 @@ local t = require("../_lib/t")
 local lfs = require("@lune/fs")
 local common = require("../../engine/common")
 local console = require("../../engine/console")
+local cvar = require("../../engine/cvar")
 local fs = require("../../engine/fs")
 local host = require("../../engine/host")
 local host_cmd = require("../../engine/host_cmd")
 local cmd = require("../../engine/cmd")
 local lhnet = require("../../engine/lhnet")
 local netconn = require("../../engine/netconn")
+local prvm_edict = require("../../engine/prvm_edict")
 local sv_main = require("../../engine/sv_main")
 local server = require("../../engine/server")
 local qcrt = require("../../engine/_port/qcrt")
@@ -418,6 +420,53 @@ return function(ctx: t.Ctx)
 	)
 	if #qcwarnings > 0 then
 		print("  first QC warnings: " .. table.concat(qcwarnings, " | "))
+	end
+	-- what the in-game reliable messages and the per-frame svc_setangle are (the client's QC-side state)
+	local function esc(s: string): string
+		return (
+			string.gsub(s, "[%c\128-\255]", function(ch: string): string
+				return string.format("\\%d", string.byte(ch))
+			end)
+		)
+	end
+	for k = math.max(2, #reliables - 2), #reliables do
+		print(string.format("  reliable message %d (%d bytes): %s", k, #reliables[k], esc(reliables[k])))
+	end
+	do
+		local sprog: any = cvar.prvm_prog_list[0]
+		local e = c.edict
+		local function sf(f: string): string
+			local o = prvm_edict.FieldOfs(sprog, f)
+			if o < 0 then
+				return "?"
+			end
+			return prvm_edict.PRVM_GetString(
+				sprog,
+				buffer.readi32(sprog.edictsfields, (e * sprog.entityfields + o) * 4)
+			)
+		end
+		local function ef(f: string): number
+			local o = prvm_edict.FieldOfs(sprog, f)
+			return if o < 0 then -1 else buffer.readi32(sprog.edictsfields, (e * sprog.entityfields + o) * 4)
+		end
+		local enemy = ef("enemy")
+		print(
+			string.format(
+				"  the client's edict %d: classname %s, enemy (spectatee) %d %s",
+				e,
+				sf("classname"),
+				enemy,
+				if enemy > 0
+					then prvm_edict.PRVM_GetString(
+						sprog,
+						buffer.readi32(
+							sprog.edictsfields,
+							(enemy * sprog.entityfields + prvm_edict.FieldOfs(sprog, "classname")) * 4
+						)
+					)
+					else ""
+			)
+		)
 	end
 
 	-- leave no network client behind

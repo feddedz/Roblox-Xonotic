@@ -449,6 +449,7 @@ return function(ctx: t.Ctx)
 
 	keys.hooks = {}
 	keys.reset_state()
+	require("../../engine/client").reset() -- (Host_Init with a client left cls.state ca_disconnected)
 	fs.SetProvider(nil)
 	console.sink = oldsink
 end

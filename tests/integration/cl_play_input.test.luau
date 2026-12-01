@@ -1,18 +1,20 @@
 --!strict
--- A key press reaches the game (M5-INPUT): the cl_signon-style listen match (server + client in one process,
--- stormkeep, the compiled QuakeC on both sides), with the client part of Host_Init that precedes the configs at its
--- C place (host.Host_Init_Dedicated{ client = true }: VID_Shared_Init + Key_Init, so binds-xonotic.cfg's bind
--- lines make real bindings), then the client driven ONLY through keys.Key_Event and the platform input over a fake
--- UserInputService (mouse motion): the key bound to +forward held 60 frames (the server's player moves along its
--- view direction), a mouse motion worth 90 degrees (the server's v_angle turns), the key bound to +fire (the
--- weapon fires: ammo or new entities), the key bound to +jump (the player leaves the ground).
+-- A key press reaches the game (M5-INPUT): a listen server started as DarkPlaces starts one (server + client in
+-- one process, stormkeep, the compiled QuakeC on both sides): host.Host_Init_Dedicated{ client = true } runs the
+-- client part of Host_Init at its C place, before the configs (Palette_Init, VID_Shared_Init, Render_Init,
+-- Key_Init, CL_Init: binds-xonotic.cfg's bind lines make real bindings, xonotic-client.cfg sets the client cvars),
+-- `map stormkeep` opens the loopback port and connects the local client (Host_Map_f). Then the client is driven
+-- ONLY through keys.Key_Event and the platform input over a fake UserInputService (mouse motion): the key bound to
+-- +forward held 60 frames (the server's player moves along its view direction), a mouse motion worth 90 degrees
+-- (the server's v_angle turns), the key bound to +fire (a weapon is selected and fires: ammo spent or new
+-- entities; the client's replicated cvars reached the server through CSQC's `cl_cmd sendcvar` -> `cmd sentcvar`),
+-- the key bound to +jump (the player leaves the ground), then 200 idle frames without a per-frame svc_setangle.
 -- sv_spectate 0: the client spawns as a player at once (Xonotic's default 1 starts it as an observer).
 -- Needs work/vfs-high and game/generated/progs + csprogs; skips without them.
 local t = require("../_lib/t")
 local lfs = require("@lune/fs")
 local cl_collision = require("../../engine/cl_collision")
 local cl_input = require("../../engine/cl_input")
-local cl_main = require("../../engine/cl_main")
 local client = require("../../engine/client")
 local cmd = require("../../engine/cmd")
 local common = require("../../engine/common")
@@ -33,8 +35,6 @@ local qcrt = require("../../engine/_port/qcrt")
 local f32 = require("../../engine/_port/f32")
 local input = require("../../platform/input")
 local provider = require("../_lib/vfs_provider")
-
-local LOOP = lhnet.LHNETADDRESSTYPE_LOOP
 
 local function signal(): any
 	local s = { fns = {} :: { any } }
@@ -61,7 +61,13 @@ return function(ctx: t.Ctx)
 		t.skip(ctx, "needs work/vfs-high and the compiled QuakeC (game/generated/progs, csprogs)")
 		return
 	end
-	console.sink = function(_l: string) end -- (the console text of the match is not checked here)
+	-- (the console text of the match is kept, only the lines that report a failed command are printed)
+	local conlines: { string } = {}
+	console.sink = function(l: string)
+		if #conlines < 4000 then
+			table.insert(conlines, l)
+		end
+	end
 	fs.SetProvider(p)
 	host.Host_Init_Dedicated({ maxclients = 8, client = true })
 	server.Clear()
@@ -90,10 +96,13 @@ return function(ctx: t.Ctx)
 	local kfwd, kjump, kfire = keysfor("+forward")[1], keysfor("+jump")[1], keysfor("+fire")[1]
 	t.ok(ctx, kfwd >= 0 and kjump >= 0 and kfire >= 0, "binds-xonotic.cfg bound +forward / +jump / +fire")
 
+	local qcwarnings: { string } = {}
 	local generated = (require :: any)("../../game/generated/progs")
 	sv_main.vm_setup_opts = {
 		install = function(prog: any)
-			prog.warning = function(_m: string) end
+			prog.warning = function(m: string)
+				table.insert(qcwarnings, "sv: " .. m)
+			end
 			generated.install(prog, { qcrt = qcrt, f32 = f32 })
 		end,
 	}
@@ -167,7 +176,9 @@ return function(ctx: t.Ctx)
 	local generatedcl = (require :: any)("../../game/generated/csprogs")
 	csprogs.vm_setup_opts = {
 		install = function(prog: any)
-			prog.warning = function(_m: string) end
+			prog.warning = function(m: string)
+				table.insert(qcwarnings, "cl: " .. m)
+			end
 			generatedcl.install(prog, { qcrt = qcrt, f32 = f32 })
 			for n, f in testbuiltins do
 				if prog.builtinstubs[n] then
@@ -240,22 +251,18 @@ return function(ctx: t.Ctx)
 		end
 		return okf
 	end
-	for _ = 1, 10 do
-		frame()
-	end
-
-	-- the client part of Host_Init that needs cls.state (CL_Init), as tests/integration/cl_signon.test.luau
-	t.ok(ctx, netconn.NetConn_OpenServerPort(nil, LOOP, 1, 1), "server loopback port opened")
 	local cls, cl = client.cls, client.cl
-	cls.state = client.ca_disconnected
-	client.CL_StateChanged()
+	-- (a listen server: SV_SpawnServer opened the loopback port, Host_Map_f started the local connection)
+	t.ok(ctx, cls.state == client.ca_disconnected and cls.connect_trying, "map started the local client's connect")
 	local render = require("../../engine/render")
-	render.Palette_Init()
-	render.Render_Init()
-	render.vid.width, render.vid.height = 1024, 768
-	cl_main.CL_Init()
-	cmd.Cbuf_AddText("cl_movement 1\n")
-	cmd.Cbuf_Execute()
+	render.vid.width, render.vid.height = 1024, 768 -- (the platform's window)
+	-- the client cvars exist before the configs run (CL_Init inside Host_Init): xonotic-client.cfg's values hold
+	t.eq(
+		ctx,
+		cvar.Cvar_FindVar("cl_movement").integer,
+		1,
+		"xonotic-client.cfg set cl_movement 1 (no hand-applied cvar)"
+	)
 
 	-- the platform input over a fake UserInputService (the mouse)
 	local uis: any = {
@@ -272,7 +279,6 @@ return function(ctx: t.Ctx)
 		vid_shared = vid_shared,
 	})
 
-	cmd.Cbuf_AddText("connect local:1\n")
 	local n = 0
 	while cls.signon < client.SIGNONS and n < 400 and frameerr == nil do
 		frame()
@@ -351,6 +357,51 @@ return function(ctx: t.Ctx)
 			waited
 		)
 	)
+
+	-- Xonotic 0.8.6 keeps a player's weapon on its weapon entity (`.entity weaponentities[MAX_WEAPONSLOTS]`, slot 0):
+	-- m_weapon / m_switchweapon are Weapon registry entities (m_id, netname); the player's own `weapon` field is
+	-- unused (always 0) for players
+	local function efield(e: number, name: string): number?
+		local o = prvm_edict.FieldOfs(prog, name)
+		if o < 0 or e <= 0 then
+			return nil
+		end
+		return buffer.readi32(prog.edictsfields, (e * prog.entityfields + o) * 4)
+	end
+	local function ffield(e: number, name: string): number?
+		local o = prvm_edict.FieldOfs(prog, name)
+		if o < 0 or e <= 0 then
+			return nil
+		end
+		return buffer.readf32(prog.edictsfields, (e * prog.entityfields + o) * 4)
+	end
+	local function sfield(e: number, name: string): string
+		local i = efield(e, name)
+		return if i and i ~= 0 then prvm_edict.PRVM_GetString(prog, i) else ""
+	end
+	local function weaponentity(): number
+		-- (gmqcc names the fields of the array `weaponentities`, `weaponentities[1]`: slot 0 is the first)
+		return efield(ent, "weaponentities") or 0
+	end
+	local function wepname(w: number?): string
+		if not w or w == 0 or (ffield(w, "m_id") or 0) == 0 then
+			return "WEP_Null"
+		end
+		return string.format("%s (m_id %s)", sfield(w, "netname"), tostring(ffield(w, "m_id")))
+	end
+	local function weapons(): string
+		local we = weaponentity()
+		return string.format(
+			"weapon entity %d: m_weapon %s, m_switchweapon %s, state %s; player weapon field %s; replicated cvar_cl_weaponpriority %q",
+			we,
+			wepname(efield(we, "m_weapon")),
+			wepname(efield(we, "m_switchweapon")),
+			tostring(ffield(we, "state")),
+			tostring(ff("weapon")),
+			sfield(ent, "cvar_cl_weaponpriority")
+		)
+	end
+	print("  before firing: " .. weapons())
 
 	-- forward
 	local o0, a0 = fv("origin"), fv("v_angle")
@@ -500,16 +551,22 @@ return function(ctx: t.Ctx)
 		)
 	)
 	t.ok(ctx, held0 >= 35, "the +fire key's +attack reached the server: button0 set in " .. held0 .. " of 40 frames")
+	print("  after firing: " .. weapons())
 	local fired = am1 < am0 or maxne > ne0
-	print(
-		"  weapon fired (ammo spent or a projectile entity appeared): "
-			.. tostring(fired)
-			.. (
-				if fired
-					then ""
-					else " -- server side: the QC fired nothing although button0 was held (not an input fault)"
-			)
+	-- (WEP_Null is a registry entity too: a selected weapon has m_id > 0)
+	local selected = efield(weaponentity(), "m_weapon") or 0
+	t.ok(
+		ctx,
+		selected ~= 0 and (ffield(selected, "m_id") or 0) > 0,
+		"the player has a weapon selected (weapon entity m_weapon): " .. wepname(selected)
 	)
+	t.ok(
+		ctx,
+		sfield(ent, "cvar_cl_weaponpriority") ~= "",
+		"the client's cl_weaponpriority reached the server (cl_cmd sendcvar -> cmd sentcvar)"
+	)
+	t.ok(ctx, fired, "the weapon fired: ammo spent or a projectile entity appeared")
+	t.ok(ctx, frameerr == nil, "no engine or QC error while firing: " .. tostring(frameerr))
 
 	-- jump
 	local z0 = fv("origin")[3]
@@ -531,6 +588,193 @@ return function(ctx: t.Ctx)
 		)
 	)
 	t.ok(ctx, maxz > z0 + 10 and maxvz > 100, "the player jumped")
+
+	-- svc_setangle while playing: the server sends it only when QC sets .fixangle (spawn, teleport, ...); the
+	-- client's parse marks cl.fixangle[1] (C cl.fixangle[0]) for the message that carried one
+	local setangles, sfx = 0, 0
+	for _ = 1, 200 do
+		frame()
+		if cl.fixangle[1] then
+			setangles += 1
+		end
+		sfx += 1
+	end
+	print(string.format("  svc_setangle while playing: %d of %d frames", setangles, sfx))
+	t.ok(ctx, setangles <= 2, "svc_setangle is not sent every frame while playing: " .. setangles .. " of 200")
+
+	-- client-side gibs (Xonotic's TossGib of common/effects/qc/gibs.qc, called in the client QuakeC as a
+	-- net_gibsplash does): MOVETYPE_BOUNCE edicts the client QC moves with its own physics (Gib_Draw ->
+	-- Movetype_Physics_MatchTicrate -> tracebox / setorigin against the client world) must stay in the world
+	local cprog: any = cvar.prvm_prog_list[1]
+	local _, tossgib = prvm_edict.PRVM_ED_FindFunction(cprog, "TossGib")
+	t.ok(ctx, tossgib ~= nil, "the client QuakeC has TossGib")
+	if tossgib then
+		local wmin, wmax = cl.worldmodel.normalmins, cl.worldmodel.normalmaxs
+		local eye = fv("origin")
+		eye[3] += 20
+		local G = cprog.globals
+		local function setv(ofs: number, v: { number })
+			buffer.writef32(G, ofs * 4, v[1])
+			buffer.writef32(G, ofs * 4 + 4, v[2])
+			buffer.writef32(G, ofs * 4 + 8, v[3])
+		end
+		local before: { [number]: boolean } = {}
+		for e = 1, cprog.num_edicts - 1 do
+			before[e] = not cprog.ed_free[e]
+		end
+		local function cvs(name: string): string
+			local v = cvar.Cvar_FindVar(name)
+			return if v then v.string.str else "nil"
+		end
+		print(
+			string.format(
+				"  gib settings: cl_gibs_ticrate %s, cl_gibs_sloppy %s, cl_gibs_lifetime %s, cl.movevars_gravity %s, world %.0f %.0f %.0f .. %.0f %.0f %.0f",
+				cvs("cl_gibs_ticrate"),
+				cvs("cl_gibs_sloppy"),
+				cvs("cl_gibs_lifetime"),
+				tostring(cl.movevars_gravity),
+				wmin[1],
+				wmin[2],
+				wmin[3],
+				wmax[1],
+				wmax[2],
+				wmax[3]
+			)
+		)
+		local NG = 24
+		for k = 1, NG do
+			local a = k * 2 * math.pi / NG
+			local mdl = if k % 3 == 0 then "models/gibs/arm.md3" else "models/gibs/chunk.mdl"
+			buffer.writei32(G, 4 * 4, prvm_edict.PRVM_SetTempString(cprog, mdl))
+			setv(7, eye) -- safeorg
+			setv(10, eye) -- org
+			setv(13, { 0, 0, 100 }) -- vconst
+			setv(16, { 450 * math.cos(a), 450 * math.sin(a), (k % 5) * 90 - 180 }) -- vrand
+			buffer.writef32(G, 19 * 4, 0) -- specnum
+			buffer.writef32(G, 22 * 4, if k % 3 == 0 then 0 else 1) -- destroyontouch (chunks)
+			buffer.writef32(G, 25 * 4, 1) -- issilent
+			prvm_edict.ExecuteProgram(cprog, tossgib, "QC function TossGib is missing")
+		end
+		local gibs: { number } = {}
+		local corg = prvm_edict.FieldOfs(cprog, "origin")
+		local cvel = prvm_edict.FieldOfs(cprog, "velocity")
+		local ccls = prvm_edict.FieldOfs(cprog, "classname")
+		for e = 1, cprog.num_edicts - 1 do
+			if
+				not cprog.ed_free[e]
+				and not before[e]
+				and prvm_edict.PRVM_GetString(
+						cprog,
+						buffer.readi32(cprog.edictsfields, (e * cprog.entityfields + ccls) * 4)
+					)
+					== "gib"
+			then
+				table.insert(gibs, e)
+			end
+		end
+		local function cvec(e: number, o: number): { number }
+			local b = (e * cprog.entityfields + o) * 4
+			return {
+				buffer.readf32(cprog.edictsfields, b),
+				buffer.readf32(cprog.edictsfields, b + 4),
+				buffer.readf32(cprog.edictsfields, b + 8),
+			}
+		end
+		local outside, firstout = 0, nil :: string?
+		local firstoute = 0
+		local ghist: { [number]: { string } } = {}
+		local last: { [number]: { number } } = {}
+		for _, e in gibs do
+			last[e] = cvec(e, corg)
+		end
+		local gframes = 0
+		for f = 1, 150 do
+			frame()
+			gframes = f
+			for _, e in gibs do
+				if not cprog.ed_free[e] and last[e] then
+					local o = cvec(e, corg)
+					local h = ghist[e] or {}
+					ghist[e] = h
+					if #h < 40 then
+						local v = cvec(e, cvel)
+						table.insert(
+							h,
+							string.format("f%d %.1f %.1f %.1f v %.1f %.1f %.1f", f, o[1], o[2], o[3], v[1], v[2], v[3])
+						)
+					end
+					for k = 1, 3 do
+						if o[k] < wmin[k] - 64 or o[k] > wmax[k] + 64 then
+							outside += 1
+							if not firstout then
+								firstoute = e
+								firstout = string.format(
+									"edict %d frame %d at %.1f %.1f %.1f (before %.1f %.1f %.1f), velocity %s",
+									e,
+									f,
+									o[1],
+									o[2],
+									o[3],
+									last[e][1],
+									last[e][2],
+									last[e][3],
+									table.concat(cvec(e, cvel), " ")
+								)
+							end
+							break
+						end
+					end
+					last[e] = o
+				else
+					last[e] = nil
+				end
+			end
+		end
+		local alive = 0
+		for _ in last do
+			alive += 1
+		end
+		print(
+			string.format(
+				"  %d client gibs tossed at %.1f %.1f %.1f: after %d frames %d left, %d gib-frames outside the world (first: %s)",
+				#gibs,
+				eye[1],
+				eye[2],
+				eye[3],
+				gframes,
+				alive,
+				outside,
+				tostring(firstout)
+			)
+		)
+		for _, e in { gibs[1] or 0, firstoute } do
+			if ghist[e] then
+				print(string.format("  gib edict %d path: %s", e, table.concat(ghist[e], " | ")))
+			end
+		end
+		t.ok(ctx, #gibs >= NG, "TossGib spawned the gibs: " .. #gibs)
+		t.eq(ctx, outside, 0, "the client gibs stay inside the world bounds (+64): " .. tostring(firstout))
+	end
+
+	local shown = 0
+	for _, l in conlines do
+		if
+			(
+				string.find(l, "Unknown command", 1, true)
+				or string.find(l, "can not", 1, true)
+				or string.find(l, "not connected", 1, true)
+				or string.find(l, "tried to", 1, true)
+				or string.find(l, "rror", 1, true)
+			) and shown < 20
+		then
+			shown += 1
+			print("  console: " .. (string.gsub(l, "\n$", "")))
+		end
+	end
+	for k = 1, math.min(#qcwarnings, 5) do
+		print("  QC warning: " .. (string.gsub(qcwarnings[k], "\n$", "")))
+	end
+	t.eq(ctx, #qcwarnings, 0, "no QC warning (VM_Warning / PRVM errors) in server or client QC")
 	t.ok(ctx, frameerr == nil, "no engine or QC error in the frames: " .. tostring(frameerr))
 
 	finish()

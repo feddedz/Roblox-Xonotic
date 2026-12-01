@@ -1,8 +1,9 @@
 --!strict
 -- The ported client signs on to the ported server in one process, over the loopback socket, as a DarkPlaces
--- listen server does: the stormkeep bot match (4 bots, compiled QuakeC) runs in host.Host_Main_Frame; then the host
--- becomes non-dedicated (cls.state = ca_disconnected, cl_main.CL_Init: the client part of Host_Init) and the
--- console command `connect local:1` goes through CL_EstablishConnection, NetConn_ClientFrame (getchallenge +
+-- listen server does: a non-dedicated Host_Init (host.Host_Init_Dedicated{ client = true }: cls.state
+-- ca_disconnected, the client part of Host_Init with CL_Init before the configs), then `map stormkeep` with the bot
+-- match (4 bots, compiled QuakeC) running in host.Host_Main_Frame, and Host_Map_f's local connection
+-- (CL_EstablishConnection("local:1")) goes through NetConn_ClientFrame (getchallenge +
 -- CCREQ_CONNECT, the challenge / accept replies, NetConn_ConnectionEstablished), the reliable serverinfo parsed by
 -- CL_ParseServerMessage, CL_SignonReply's signon commands (player info, cl_begindownloads -> prespawn, spawn,
 -- begin) up to cls.signon == SIGNONS, then CLSIGNON_FRAMES (default 300) in-game frames of parsing (svc_time,
@@ -46,8 +47,6 @@ local qcrt = require("../../engine/_port/qcrt")
 local f32 = require("../../engine/_port/f32")
 local provider = require("../_lib/vfs_provider")
 
-local LOOP = lhnet.LHNETADDRESSTYPE_LOOP
-
 return function(ctx: t.Ctx)
 	local dat, gen = "work/vfs-high/progs.dat", "game/generated/progs/init.luau"
 	local p = provider("high")
@@ -60,7 +59,9 @@ return function(ctx: t.Ctx)
 		table.insert(lines, l)
 	end
 	fs.SetProvider(p)
-	host.Host_Init_Dedicated({ maxclients = 8 })
+	-- a listen server: the client part of Host_Init (Palette_Init, VID_Shared_Init, Render_Init, Key_Init, CL_Init)
+	-- runs before the configs, as host.c Host_Init does, so xonotic-client.cfg sets the client cvars
+	host.Host_Init_Dedicated({ maxclients = 8, client = true })
 	server.Clear()
 	host_cmd.sv_active = false
 	require("../../engine/svvm_cmds").VM_CustomStats_Clear()
@@ -249,37 +250,15 @@ return function(ctx: t.Ctx)
 		end
 		return okf
 	end
-	for _ = 1, 30 do
-		if not frame() then
-			break
-		end
-	end
-	t.ok(ctx, frameerr == nil, "30 bot frames: " .. tostring(frameerr))
-
-	print("  --- phase: the client part of Host_Init (cls.state = ca_disconnected, CL_Init) ---")
-	-- (NetConn_OpenServerPorts of a listen server opens the loopback server port 1, netconn.c L869-871)
-	t.ok(ctx, netconn.NetConn_OpenServerPort(nil, LOOP, 1, 1), "server loopback port opened")
 	local cls, cl = client.cls, client.cl
-	cls.state = client.ca_disconnected
-	client.CL_StateChanged()
-	-- Host_Init's client part before CL_Init (host.c L1286-1299): R_Modules_Init / Palette_Init / VID_Init /
-	-- Render_Init (engine/render.luau: palette tables, gl_rmain.c cvars); the platform's window is 1024x768 here
+	-- (SV_SpawnServer's NetConn_OpenServerPorts opened the loopback server port 1 since cls.state is not
+	-- ca_dedicated, netconn.c L869-871; Host_Map_f started the local connection, host_cmd.c L394-395)
+	t.ok(ctx, cls.state == client.ca_disconnected and cls.connect_trying, "map started the local client's connect")
+	t.eq(ctx, cvar.Cvar_FindVar("cl_movement").integer, 1, "xonotic-client.cfg set cl_movement 1 (CL_Init ran first)")
 	local render = require("../../engine/render")
-	local okr, er = pcall(function()
-		render.Palette_Init()
-		render.Render_Init()
-	end)
-	t.ok(ctx, okr, "Palette_Init / Render_Init: " .. tostring(er))
-	render.vid.width, render.vid.height = 1024, 768
-	local okinit, einit = pcall(cl_main.CL_Init)
-	t.ok(ctx, okinit, "CL_Init: " .. tostring(einit))
-	-- (in C the client cvars exist before the configs run; here CL_Init comes after them, so the one client
-	-- setting of xonotic-client.cfg the moves depend on is applied again: L247 `cl_movement 1`)
-	cmd.Cbuf_AddText("cl_movement 1\n")
-	cmd.Cbuf_Execute()
+	render.vid.width, render.vid.height = 1024, 768 -- (the platform's window)
 
-	print("  --- phase: connect local:1 ---")
-	cmd.Cbuf_AddText("connect local:1\n")
+	print("  --- phase: connect local:1 (with the bot match running) ---")
 	local n = 0
 	local signonat: { [number]: number } = {}
 	while cls.signon < client.SIGNONS and n < 400 and frameerr == nil do
@@ -627,8 +606,11 @@ return function(ctx: t.Ctx)
 						local o = { m[1][4], m[2][4], m[3][4] }
 						for k = 1, 3 do
 							if (o[k] < wmin[k] - 64 or o[k] > wmax[k] + 64) and e.entitynumber > 32768 then
-								-- (a client-side QuakeC entity moved by the CSQC's own physics, e.g. a gib: counted,
-								-- not checked: its position is the QC's, not this engine path's)
+								-- (a client-side QuakeC entity placed by the QC, counted, not checked: e.g. the chunk
+								-- gibs of a Vortex hit spawn at the beam's END point, which can lie outside the map:
+								-- FireRailgunBullet sets railgunhitloc = end (qcsrc/server/weapons/tracing.qc L271)
+								-- and PlayerDamage tosses its type-3 chunks at that hitloc (server/player.qc
+								-- L332-335); the server's own WriteShort values were traced to it)
 								stats.csqcoutside += 1
 								break
 							elseif o[k] < wmin[k] - 64 or o[k] > wmax[k] + 64 then

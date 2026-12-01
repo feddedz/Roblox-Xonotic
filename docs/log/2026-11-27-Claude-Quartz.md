@@ -405,3 +405,34 @@ tests/integration/cl_signon.test.luau.
   player's `weapon` field is 0. Bots do get weapons. Suspects: the replicated client cvars (sendcvar /
   sentcvar: cl_weaponpriority ...), a client command still stubbed, the spawn path of a real client.
 - Roblox reserved keys are undocumented (does Escape reach InputBegan?): to check in Studio.
+---
+
+# Part 8 — BUG-NOWEAPON (2026-12-01)
+
+## Done (Helper E)
+- **Root cause:** `cl_cmd` was still host.luau's NOT YET PORTED stub. Xonotic's client QC replicates its
+  settings with `localcmd("cl_cmd sendcvar X")` (lib/replicate.qh) → `cmd sentcvar X ...` → server GetCvars.
+  Without it the server's `cvar_cl_weaponpriority` stayed "", `w_getbestweapon` gave WEP_Null and
+  W_WeaponFrame returned early. Bots pick weapons another way, so only a real client was affected. (The
+  player's `.weapon` field being 0 is normal in 0.8.6: the weapon lives on the weapon entity.)
+- **Ported:** prvm_edict.c PRVM_ProgFromString, PRVM_FriendlyProgFromString, PRVM_GameCommand and the
+  sv_cmd / cl_cmd / menu_cmd wrappers; cmd.c's csqcfunc dispatch in Cmd_ExecuteString (CL_VM_ConsoleCommand
+  first) and Cmd_ClearCsqcFuncs.
+- **Client init as C:** `Host_Init_Dedicated{ client = true }` follows host.c (Host_ServerOptions client
+  branch; Palette_Init, VID_Shared_Init, Render_Init, Key_Init, CL_Init before the configs), so
+  xonotic-client.cfg sets the client cvars itself. Host_Map_f got its client lines (CL_Disconnect, key_dest,
+  CL_EstablishConnection("local:1", -2)): a listen server's `map` connects by itself.
+- **Proof** (tests/integration/cl_play_input.test.luau, firing is now a hard check): weapon priority reaches
+  the server, shotgun selected, shells 15 → 13, projectile / effect entities appear, no QC warning. With the
+  stub put back the test fails.
+- **Not port bugs, traced to the QC:** (a) svc_setangle every frame only happens to a SPECTATOR
+  (SpectateCopy sets fixangle each frame, client.qc L1774); the netconn_client test's scripted client presses
+  attack as an observer and becomes one. While playing: 0 of 200 frames. (b) The far-away gibs are written
+  by the SERVER: a Vortex hit sets the gib origin to the beam's end point (tracing.qc L271, player.qc L332),
+  which can lie outside the map in real Xonotic too. Client gib physics is fine (new unit test).
+
+## Problems / left open
+- `Unknown command "cd"` / `"cl_particles_reloadeffects"`: CDAudio_Init and CL_Particles_Init are not ported,
+  so their commands and cvars do not exist yet. CL_SetInfo userinfo propagation (cvar.c) not ported.
+  Host_ShutdownServer in Host_Map_f not ported. The spectator's per-frame 14-byte reliable message is a QC
+  temp entity (net id 108), not identified further.

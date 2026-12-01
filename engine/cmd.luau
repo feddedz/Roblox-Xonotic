@@ -26,8 +26,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 	use strcasecmp and return the first match in list order, like the C loops.
 	Commands get their arguments through cmd.Cmd_Argc / cmd.Cmd_Argv like C.
 	Cmd_ForwardToServer / Cmd_ForwardStringToServer write to the client's connection (engine/client.luau cls).
-	NOT YET PORTED (log when reached): CL_Locs_FindLocationName (the %l / %d say macros),
-	CL_VM_ConsoleCommand (csqc), SCR_CenterPrint (cprint),
+	The csqc console commands (csqcfunc, Cmd_ClearCsqcFuncs) call engine/csprogs.luau's CL_VM_ConsoleCommand.
+	NOT YET PORTED (log when reached): CL_Locs_FindLocationName (the %l / %d say macros), SCR_CenterPrint (cprint),
 	thread mutexes (single-threaded), command completion (client UI).
 ]]
 local common = require("./common")
@@ -1251,7 +1251,16 @@ function cmd.Cmd_Exists(cmd_name: string): boolean
 end
 cvar.Cmd_Exists = cmd.Cmd_Exists
 
+-- port: cmd.c Cmd_ClearCsqcFuncs L1894-1899 @xonotic-v0.8.6
+function cmd.Cmd_ClearCsqcFuncs()
+	for _, c in cmd_functions do
+		c.csqcfunc = false
+	end
+end
+
 local server_mod: any = nil
+-- engine/csprogs.luau (CL_VM_ConsoleCommand; it requires this module): required on first use and kept
+local csprogs_mod: any = nil
 -- port: cmd.c Cmd_ExecuteString L1909-1994 @xonotic-v0.8.6
 function cmd.Cmd_ExecuteString(text: string, src: number, _lockmutex: boolean)
 	local oldpos = cmd_tokenizebufferpos
@@ -1268,7 +1277,12 @@ function cmd.Cmd_ExecuteString(text: string, src: number, _lockmutex: boolean)
 		local handled = false
 		if c then
 			if c.csqcfunc then
-				notPorted("CL_VM_ConsoleCommand (csqc console commands)")
+				if not csprogs_mod then
+					csprogs_mod = (require :: any)("./csprogs")
+				end
+				if csprogs_mod.CL_VM_ConsoleCommand(text) then --[515]: csqc
+					break -- goto done
+				end
 			end
 			if src == cmd.src_command then
 				if c.consolefunction then
