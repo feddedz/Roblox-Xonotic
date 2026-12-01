@@ -7,7 +7,8 @@
 	ConcatTranslate (the users so far: model_brush.c light grid), Invert_Simple, CreateIdentity,
 	CreateFromQuakeEntity, Transform, TransformPositivePlane, and for model_alias.c: identitymatrix, Copy, Clear,
 	Accumulate, Normalize3, FromArray12FloatGL, ToArray12FloatD3D, FromArray12FloatD3D, FromOriginQuat,
-	ToOrigin3Quat4Float, FromDoom3Joint, FromBonePose7s, ToBonePose7s. MATRIX4x4_OPENGLORIENTATION is not defined in
+	ToOrigin3Quat4Float, FromDoom3Joint, FromBonePose7s, ToBonePose7s; for the client scene path (cl_main.c / view.c /
+	gl_rmain.c): Normalize, CreateScale, ToVectors, SetOrigin, AdjustOrigin. MATRIX4x4_OPENGLORIENTATION is not defined in
 	the release (matrixlib.h L7), so the row-major branch is the one ported.
 	A matrix4x4_t is { m = { {4}, {4}, {4}, {4} } } with m[row + 1][col + 1]; vec_t is float: every element is a
 	float32, each product and sum is rounded like C float arithmetic (D-004). The double arguments of the
@@ -502,6 +503,65 @@ function matrixlib.Matrix4x4_ToBonePose7s(m: matrix4x4_t, origininvscale: number
 	w(b, o + 8, toshort(R(quat[2] * quatscale)))
 	w(b, o + 10, toshort(R(quat[3] * quatscale)))
 	w(b, o + 12, toshort(R(quat[4] * quatscale)))
+end
+
+-- ---------------------------------------------------------------------------------------------------------
+-- Added for the client scene path (cl_main.c / view.c / gl_rmain.c: engine/cl_main.luau, engine/view.luau,
+-- engine/render.luau).
+
+-- port: matrixlib.c Matrix4x4_Normalize L501-508 @xonotic-v0.8.6
+-- (float products and sums, double sqrt and division; Matrix4x4_Scale with the double scale: each element
+-- product is a double rounded when stored; out may be in1)
+function matrixlib.Matrix4x4_Normalize(out: matrix4x4_t, in1: matrix4x4_t)
+	-- scale rotation matrix vectors to a length of 1
+	-- note: this is only designed to undo uniform scaling
+	local a = in1.m[1]
+	local scale = 1.0 / math.sqrt(R(R(R(a[1] * a[1]) + R(a[2] * a[2])) + R(a[3] * a[3])))
+	matrixlib.Matrix4x4_Copy(out, in1)
+	-- Matrix4x4_Scale(out, scale, 1)
+	local o = out.m
+	for i = 1, 3 do
+		o[i][1] = R(o[i][1] * scale)
+		o[i][2] = R(o[i][2] * scale)
+		o[i][3] = R(o[i][3] * scale)
+	end
+	o[1][4] = R(o[1][4] * 1)
+	o[2][4] = R(o[2][4] * 1)
+	o[3][4] = R(o[3][4] * 1)
+end
+
+-- port: matrixlib.c Matrix4x4_CreateScale L677-695 @xonotic-v0.8.6
+function matrixlib.Matrix4x4_CreateScale(out: matrix4x4_t, x: number)
+	local o = out.m
+	o[1][1], o[1][2], o[1][3], o[1][4] = R(x), 0, 0, 0
+	o[2][1], o[2][2], o[2][3], o[2][4] = 0, R(x), 0, 0
+	o[3][1], o[3][2], o[3][3], o[3][4] = 0, 0, R(x), 0
+	o[4][1], o[4][2], o[4][3], o[4][4] = 0, 0, 0, 1
+end
+
+-- port: matrixlib.c Matrix4x4_ToVectors L941-970 @xonotic-v0.8.6 (#else branch)
+function matrixlib.Matrix4x4_ToVectors(m: matrix4x4_t, vx: { number }, vy: { number }, vz: { number }, t: { number })
+	local a = m.m
+	vx[1], vx[2], vx[3] = a[1][1], a[2][1], a[3][1]
+	vy[1], vy[2], vy[3] = a[1][2], a[2][2], a[3][2]
+	vz[1], vz[2], vz[3] = a[1][3], a[2][3], a[3][3]
+	t[1], t[2], t[3] = a[1][4], a[2][4], a[3][4]
+end
+
+-- port: matrixlib.c Matrix4x4_SetOrigin L1813-1824 @xonotic-v0.8.6 (#else branch; double arguments stored as float)
+function matrixlib.Matrix4x4_SetOrigin(out: matrix4x4_t, x: number, y: number, z: number)
+	local o = out.m
+	o[1][4] = R(x)
+	o[2][4] = R(y)
+	o[3][4] = R(z)
+end
+
+-- port: matrixlib.c Matrix4x4_AdjustOrigin L1826-1837 @xonotic-v0.8.6 (#else branch; float += double)
+function matrixlib.Matrix4x4_AdjustOrigin(out: matrix4x4_t, x: number, y: number, z: number)
+	local o = out.m
+	o[1][4] = R(o[1][4] + x)
+	o[2][4] = R(o[2][4] + y)
+	o[3][4] = R(o[3][4] + z)
 end
 
 return matrixlib

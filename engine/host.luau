@@ -418,6 +418,16 @@ local function cl_input(): any
 	return m
 end
 
+-- the client modules of the frame (cl_main, cl_screen, csprogs), resolved on first use
+local function clmod(name: string): any
+	local m = lazymods[name]
+	if not m then
+		m = (require :: any)("./" .. name)
+		lazymods[name] = m
+	end
+	return m
+end
+
 -- qboolean vid_activewindow (vid_shared.c L88): true until the platform says the window is not active
 host.vid_activewindow = true
 
@@ -425,9 +435,9 @@ host.vid_activewindow = true
 	The client operations of one Host_Main iteration for a non-dedicated host (host.c L935-1056), called by
 	host.Host_Main_Frame where C runs them (`if (cls.state != ca_dedicated && (cl_timer > 0 || cls.timedemo ||
 	(vid_activewindow ? cl_maxfps : cl_maxidlefps).value < 1))`). Ported: the frame time decision, cl.oldtime /
-	cl.time, CL_Input, NetConn_ClientFrame, CL_SendMove, the reset of the mouse input.
-	NOT YET PORTED (logged once): Collision_Cache_NewFrame, CL_ReadDemoMessage (cl_demo.c), CL_UpdateWorld
-	(cl_main.c: entity lerp / relink, prediction replay), CL_Video_Frame, CL_UpdateScreen, CL_MeshEntities_Reset,
+	cl.time, CL_Input, NetConn_ClientFrame, CL_SendMove, CL_UpdateWorld (engine/cl_main.luau), CL_UpdateScreen
+	(engine/cl_screen.luau), CL_MeshEntities_Reset (a stub there), the reset of the mouse input.
+	NOT YET PORTED (logged once): Collision_Cache_NewFrame, CL_ReadDemoMessage (cl_demo.c), CL_Video_Frame,
 	S_Update, CDAudio_Update; the cl_maxfps_alwayssleep Sys_Sleep (the caller's wait between calls is the sleep);
 	cls.capturevideo (no video capture).
 ]]
@@ -517,10 +527,15 @@ function host.Host_Client_Frame()
 	--	R_TimeReport("sendmove");
 
 	-- update client world (interpolate entities, create trails, etc)
-	notPorted("CL_UpdateWorld (cl_main.c: entity lerp / relink, prediction replay)")
+	clmod("cl_main").CL_UpdateWorld()
 	--	R_TimeReport("lerpworld");
 
-	notPorted("CL_Video_Frame / CL_UpdateScreen / CL_MeshEntities_Reset (video, renderer)")
+	notPorted("CL_Video_Frame (cl_video.c)")
+
+	--	R_TimeReport("client");
+
+	clmod("cl_screen").CL_UpdateScreen()
+	clmod("cl_main").CL_MeshEntities_Reset()
 	--	R_TimeReport("render");
 
 	-- update audio
@@ -682,7 +697,14 @@ function host.Host_Main_Frame(elapsed: number): boolean
 	-- otherwise we execute them on client frames
 	if if sv.active then host.sv_timer > 0 else host.cl_timer > 0 then
 		-- process console commands
-		-- CL_VM_PreventInformationLeaks(); (no csqc on a dedicated server)
+		-- (a dedicated server has no csqc: CL_VM_PreventInformationLeaks returns at once there)
+		if client.cls.state ~= client.ca_dedicated then
+			-- (port: the cls.state stand-ins follow client.renderer_available, which a render backend may set at
+			-- any time: refreshed before the commands run, so a listen server's `map` loads models with skin
+			-- frames once a renderer exists)
+			client.CL_StateChanged()
+			clmod("csprogs").CL_VM_PreventInformationLeaks()
+		end
 		cmd.Cbuf_Frame()
 	end
 

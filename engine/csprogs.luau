@@ -37,9 +37,9 @@ engine/cvar.luau)
 	  R_RenderView_UpdateViewVectors(), SCR_CenterPrint(msg), CL_CutDemo() / CL_PasteDemo() /
 	  CL_WriteDemoMessage(sizebuf) (cl_demo.c), World_Physics_RemoveFromEntity(world, ed) /
 	  World_Physics_RemoveJointFromEntity(world, ed) (world.c ODE).
-	Renderer state stand-ins (gl_rmain.c / vid_shared.c are not ported): csprogs.r_refdef = { scene = { entities,
-	numentities, maxentities, numlights }, view = {} } (CL_Init's r_refdef.scene.maxentities), csprogs.vid =
-	{ width, height }.
+	Renderer state: csprogs.r_refdef is engine/render.luau's r_refdef (render.h r_refdef_t, gl_rmain.c's global)
+	and csprogs.vid its vid (vid_shared.c stand-in: width, height, ...). The hooks above that name cl_main.c /
+	gl_rmain.c / cl_screen.c functions are set by cl_main.InstallHooks (CL_Init).
 	Port instrumentation: csprogs.counts = { updated, spawned, removed } counts the CSQC_Ent_Update /
 	CSQC_Ent_Remove calls of CSQC_ReadEntities (tests read it).
 	The C error path: prog->error_cmd = Host_Error raises the Luau error "Host_Error: <text>".
@@ -165,12 +165,9 @@ local RENDER_CUSTOMIZEDMODELLIGHT, RENDER_SHADOW, RENDER_LIGHT, RENDER_NOSELFSHA
 local RENDER_EQUALIZE, RENDER_NODEPTHTEST, RENDER_ADDITIVE, RENDER_DOUBLESIDED = 524288, 1048576, 2097152, 4194304
 local RENDER_DYNAMICMODELLIGHT = 8388608
 
--- renderer / video state stand-ins (see the header)
-csprogs.r_refdef = {
-	scene = { entities = {} :: { any }, numentities = 0, maxentities = MAX_EDICTS + 256 + 512, numlights = 0 },
-	view = {} :: { [string]: any },
-}
-csprogs.vid = { width = 0, height = 0 }
+-- gl_rmain.c's r_refdef and vid_shared.c's vid: engine/render.luau's tables (the same identity everywhere)
+csprogs.r_refdef = require("./render").r_refdef
+csprogs.vid = require("./render").vid
 csprogs.counts = { updated = 0, spawned = 0, removed = 0 }
 
 -- how CL_VM_Init sets the prog up (see the header)
@@ -1700,10 +1697,8 @@ end
 -- the zeroed statics of a fresh process (tests)
 function csprogs.reset_state()
 	csprogs.counts.updated, csprogs.counts.spawned, csprogs.counts.removed = 0, 0, 0
-	csprogs.r_refdef.scene.numentities = 0
-	csprogs.r_refdef.scene.numlights = 0
-	table.clear(csprogs.r_refdef.scene.entities)
-	csprogs.r_refdef.view = {}
+	-- (r_refdef keeps its identity: engine/render.luau's zeroed scene setup)
+	require("./render").reset_state()
 end
 
 return csprogs

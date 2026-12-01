@@ -1,0 +1,61 @@
+{
+	"name": "XonoticClientView",
+	"globIgnorePaths": ["game/generated/fonts/*.json", "**/.gitkeep"],
+	"tree": {
+		"$className": "DataModel",
+		"Workspace": {
+			"$className": "Workspace"
+		},
+		"ReplicatedStorage": {
+			"Xonotic": {
+				"$className": "Folder",
+				"engine": {
+					"$path": "engine"
+				},
+				"platform": {
+					"$className": "Folder",
+					"render": {
+						"$path": "platform/render"
+					}
+				},
+				"game": {
+					"$className": "Folder",
+					"fonts": {
+						"$path": "game/generated/fonts"
+					},
+					"picsizes": {
+						"$path": "game/generated/picsizes"
+					}
+				}
+			},
+			"ClientView": {
+				"$path": "tools/studio/clientview"
+			}
+		},
+		"ServerStorage": {
+			"XonoticGame": {
+				"$className": "Folder",
+				"progs": {
+					"$path": "game/generated/progs"
+				},
+				"csprogs": {
+					"$path": "game/generated/csprogs"
+				},
+				"vfs": {
+					"$path": "game/generated/vfs"
+				}
+			}
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService"
+		},
+		"StarterPlayer": {
+			"$className": "StarterPlayer"
+		},
+		"Lighting": {
+			"$properties": {
+				"Technology": "Future"
+			}
+		}
+	}
+}

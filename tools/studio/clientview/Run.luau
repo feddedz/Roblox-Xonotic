@@ -1,0 +1,251 @@
+--!strict
+--[[
+	Debug harness (not part of the port): the ported server AND the ported client in one VM inside Roblox Studio,
+	the client's 3D view drawn by platform/render (the real backend, not a debug view).
+	Place: studio-clientview.project.json (rojo build, open the .rbxl). In Studio, edit mode is enough; in the
+	command bar:
+	    require(game.ReplicatedStorage.ClientView.Run).start()
+	    require(game.ReplicatedStorage.ClientView.Run).stop()
+	Options: start({ map = "stormkeep", bots = 4, camera = true, maxAnimatedVertices = math.huge }).
+	ClientMatch.luau boots (CL_Init, server, map, bots, connect local:1, signon) with yields; then every Heartbeat
+	runs one host frame (server + client: Host_Client_Frame's CL_UpdateScreen draws through both backends: the 3D
+	scene into Workspace.XonoticScene, the HUD (platform/render/draw2d.luau) into StarterGui.XonoticHUD.Canvas).
+	Attributes of Workspace.XonoticScene:
+	  Status, Error, BootSeconds, Frames, HostFrameMs (whole frame: server + client + both backends, mean of 30),
+	  AnimatedVerticesPerFrame, Draw2DPicsPerFrame, Draw2DGlyphsPerFrame, Draw2DFillsPerFrame, Draw2DStringsPerFrame,
+	  Draw2DLinesPerFrame, Draw2DWritesPerFrame (GUI property writes) (means of 30 frames), and the 3D backend's own
+	  counters (written each R_RenderView):
+	  Entities, SceneEntities, MeshesBuilt, MeshRebuilds, AnimatedVertices, AnimatedVerticesTotal, FrameMs
+	  (backend time of the last R_RenderView), WorldParts, MissingTextures, PendingParts, PooledParts,
+	  MeshBudgetFailures, RenderViews.
+]]
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local AssetService = game:GetService("AssetService")
+
+local Run = {}
+
+local conn: RBXScriptConnection? = nil
+Run.running = false
+Run.backend = nil :: any
+Run.draw2d = nil :: any
+
+local function req(inst: Instance?): any
+	return (require :: any)(inst)
+end
+
+function Run.stop()
+	if conn then
+		conn:Disconnect()
+		conn = nil
+	end
+	Run.running = false
+end
+
+local function statusFolder(): Folder
+	local f = workspace:FindFirstChild("XonoticScene")
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = "XonoticScene"
+		f.Parent = workspace
+	end
+	return f :: Folder
+end
+
+function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAnimatedVertices: number? }?)
+	if Run.running then
+		return
+	end
+	Run.running = true
+	local root = script.Parent :: Instance
+	local xonotic = ReplicatedStorage:FindFirstChild("Xonotic") :: Instance
+	local engineFolder = xonotic:FindFirstChild("engine") :: Instance
+	local platform = xonotic:FindFirstChild("platform") :: Instance
+	local gamedata = ServerStorage:FindFirstChild("XonoticGame") :: Instance
+	local function eng(name: string): any
+		local inst: Instance? = engineFolder
+		for seg in string.gmatch(name, "[^/]+") do
+			inst = if inst then inst:FindFirstChild(seg) else nil
+		end
+		if not inst then
+			error("engine module " .. name .. " is not in the place", 0)
+		end
+		return req(inst)
+	end
+	local ClientMatch = req(root:FindFirstChild("ClientMatch"))
+	local renderModule = platform:FindFirstChild("render") :: Instance
+	local folder = statusFolder()
+	folder:SetAttribute("Error", nil)
+	folder:SetAttribute("Status", "starting")
+
+	task.spawn(function()
+		local ok, err = xpcall(function()
+			local t0 = os.clock()
+			ClientMatch.onStatus = function(text: string)
+				folder:SetAttribute("Status", text)
+			end
+			folder:SetAttribute("Status", "loading game data")
+			task.wait()
+			local vfs = req(gamedata:FindFirstChild("vfs"))
+			task.wait()
+			local progs = req(gamedata:FindFirstChild("progs"))
+			task.wait()
+			local csprogs = req(gamedata:FindFirstChild("csprogs"))
+			task.wait()
+			local render = req(renderModule)
+			local textures = req(renderModule:FindFirstChild("texture_assets"))
+			local draw2d = req(renderModule:FindFirstChild("draw2d"))
+			local gamegen = xonotic:FindFirstChild("game") :: Instance
+			local fonts = req(gamegen:FindFirstChild("fonts"))
+			task.wait()
+			local picsizes = req(gamegen:FindFirstChild("picsizes"))
+			task.wait()
+			local cam = workspace.CurrentCamera
+			local vp = cam.ViewportSize
+			ClientMatch.boot({
+				engine = eng,
+				progs = progs,
+				csprogs = csprogs,
+				vfs = vfs,
+				yield = task.wait,
+				clock = os.clock,
+				map = if opts and opts.map then opts.map else "stormkeep",
+				bots = if opts and opts.bots then opts.bots else 4,
+				vidwidth = math.max(1, math.floor(vp.X)),
+				vidheight = math.max(1, math.floor(vp.Y)),
+				updateScreen = "host",
+				onHostReady = function(engine: any)
+					-- platform/render before the map loads: the model loaders get their skin frames from it
+					Run.backend = render.install({
+						engine = function(n: string): any
+							local okm, m = pcall(engine, n)
+							return if okm then m else nil
+						end,
+						roblox = {
+							workspace = workspace,
+							AssetService = AssetService,
+							Instance = Instance,
+							CFrame = CFrame,
+							Vector3 = Vector3,
+							Vector2 = Vector2,
+							Color3 = Color3,
+							Content = Content,
+							Enum = Enum,
+						},
+						textures = textures,
+						spawn = task.spawn,
+						yield = task.wait,
+						clock = os.clock,
+					})
+					Run.backend.scene.drivecamera = not (opts and opts.camera == false)
+					if opts and opts.maxAnimatedVertices then
+						Run.backend.scene.maxAnimatedVertices = opts.maxAnimatedVertices
+					end
+					-- the 2D backend (platform/render/draw2d.luau): a full-window canvas in a ScreenGui under
+					-- StarterGui (shown in the edit-mode viewport)
+					local StarterGui = game:GetService("StarterGui")
+					local old = StarterGui:FindFirstChild("XonoticHUD")
+					if old then
+						old:Destroy()
+					end
+					local gui = Instance.new("ScreenGui")
+					gui.Name = "XonoticHUD"
+					gui.IgnoreGuiInset = true
+					gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+					gui.ResetOnSpawn = false
+					local canvas = Instance.new("Frame")
+					canvas.Name = "Canvas"
+					canvas.Size = UDim2.fromScale(1, 1)
+					canvas.BackgroundTransparency = 1
+					canvas.BorderSizePixel = 0
+					canvas.Parent = gui
+					gui.Parent = StarterGui
+					Run.draw2d = draw2d.install({
+						root = canvas,
+						new = function(class: string): Instance
+							return Instance.new(class)
+						end,
+						viewport = function(): (number, number)
+							local s = canvas.AbsoluteSize
+							return s.X, s.Y
+						end,
+						udim2 = UDim2.new,
+						vector2 = Vector2.new,
+						color3 = Color3.new,
+						imageId = function(tex: any): string?
+							local id = textures[tex.name]
+							return if id then "rbxassetid://" .. tostring(id) else nil
+						end,
+						picsizes = picsizes,
+						fonts = fonts,
+						font = Font.fromEnum(Enum.Font.Gotham),
+						log = print,
+					})
+				end,
+			})
+			folder:SetAttribute("BootSeconds", os.clock() - t0)
+			-- lightmaps are not drawn yet (M1-LMAP): flat light instead
+			local Lighting = game:GetService("Lighting")
+			Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+			Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
+			Lighting.GlobalShadows = false
+			folder:SetAttribute("Status", "running")
+			local busy = false
+			local total, n = 0, 0
+			local lastanim = 0
+			local gl_draw = eng("gl_draw")
+			local last2d = table.clone(gl_draw.stats)
+			local lastwrites = Run.draw2d.writes
+			conn = RunService.Heartbeat:Connect(function(dt: number)
+				if busy or not Run.running then
+					return
+				end
+				busy = true
+				local t1 = os.clock()
+				local okf, e = xpcall(function()
+					local v = workspace.CurrentCamera.ViewportSize
+					ClientMatch.vidwidth = math.max(1, math.floor(v.X))
+					ClientMatch.vidheight = math.max(1, math.floor(v.Y))
+					ClientMatch.frame(math.min(dt, 0.1))
+				end, debug.traceback)
+				total += os.clock() - t1
+				n += 1
+				if n == 30 then
+					folder:SetAttribute("HostFrameMs", total / n * 1000)
+					folder:SetAttribute("Frames", ClientMatch.frames)
+					local c = Run.backend.scene.counters
+					folder:SetAttribute("AnimatedVerticesPerFrame", (c.AnimatedVerticesTotal - lastanim) / n)
+					lastanim = c.AnimatedVerticesTotal
+					-- the 2D side per frame: engine/gl_draw.luau's primitive counts and draw2d's property writes
+					local st = gl_draw.stats
+					folder:SetAttribute("Draw2DPicsPerFrame", (st.pics + st.rotpics - last2d.pics - last2d.rotpics) / n)
+					folder:SetAttribute(
+						"Draw2DGlyphsPerFrame",
+						(st.glyphs + st.oldglyphs - last2d.glyphs - last2d.oldglyphs) / n
+					)
+					folder:SetAttribute("Draw2DFillsPerFrame", (st.fills - last2d.fills) / n)
+					folder:SetAttribute("Draw2DStringsPerFrame", (st.strings - last2d.strings) / n)
+					folder:SetAttribute("Draw2DLinesPerFrame", (st.lines - last2d.lines) / n)
+					folder:SetAttribute("Draw2DWritesPerFrame", (Run.draw2d.writes - lastwrites) / n)
+					last2d = table.clone(st)
+					lastwrites = Run.draw2d.writes
+					total, n = 0, 0
+				end
+				busy = false
+				if not okf then
+					folder:SetAttribute("Error", string.sub(tostring(e), 1, 1500))
+					folder:SetAttribute("Status", "stopped on an error")
+					Run.stop()
+				end
+			end)
+		end, debug.traceback)
+		if not ok then
+			folder:SetAttribute("Error", string.sub(tostring(err), 1, 1500))
+			folder:SetAttribute("Status", "stopped on an error")
+			Run.running = false
+		end
+	end)
+end
+
+return Run
