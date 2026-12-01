@@ -65,13 +65,17 @@ def merge_rows():
     return [dict(zip(cols, l.split("\t"))) for l in lines[1:] if l and not l.startswith("#")]
 
 
-def merged_index(mrows, uploaded):
+def merged_index(mrows, uploaded, rejected=None):
     """(ids, hasalpha) for the renderer (M1-TEX-ALPHA, Q-016), both keyed by the colour .jpg vpath:
       ids[v]      = asset id of the merged RGBA upload of v + its _alpha.jpg (uploaded = upload-log sha256 -> id;
                     rows that share a PNG share the id); only pairs whose merged PNG has been uploaded.
       hasalpha[v] = what gl_rmain.c's alpha scan finds for v after image.c's merge: True = some alpha < 255,
                     False = the companion is all 255 or C ignores it (size mismatch / decode error). Pairs the engine
                     never merges (no base, another format loads first) are not listed."""
+    if rejected is None:
+        rejected = rejected_merged()
+    # an image Roblox rejected is never referenced, under any name that shares its pixels (G-068)
+    badsha = {r.get("merged_sha256") for r in mrows if r.get("base") in rejected}
     ids, hasalpha = {}, {}
     for r in mrows:
         st = r.get("status", "")
@@ -79,9 +83,22 @@ def merged_index(mrows, uploaded):
             continue
         v = r["colour_vpath"]
         hasalpha[v] = st == "merged"
-        if st == "merged" and r.get("merged_sha256") in uploaded:
+        if st == "merged" and r.get("merged_sha256") in uploaded and r.get("merged_sha256") not in badsha:
             ids[v] = uploaded[r["merged_sha256"]]
     return ids, hasalpha
+
+
+def rejected_merged():
+    """Base vpaths of merged images whose row in assets/manifest/alpha-merge-review.tsv has the verdict
+    "rejected" (Roblox moderation rejected the upload)."""
+    f = M / "alpha-merge-review.tsv"
+    out = set()
+    if f.exists():
+        for l in f.read_text(encoding="utf-8").splitlines():
+            c = l.split("\t")
+            if not l.startswith("#") and len(c) >= 6 and c[5] == "rejected":
+                out.add(c[3])
+    return out
 
 
 def write_merged(ids, hasalpha) -> int:
