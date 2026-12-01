@@ -164,7 +164,7 @@ task.spawn(function()
 			bots = 4,
 			measure = true,
 			updateScreen = "host",
-			onHostReady = function(eng: any)
+			installBackends = function(eng: any)
 				backend = render.install({
 					engine = function(n: string): any
 						local okm, mm = pcall(eng, n)
@@ -226,6 +226,8 @@ task.spawn(function()
 		end
 		table.clear(ClientMatch.gaps)
 		local ticrate = engine("host").cv.sys_ticrate.value
+		local vid0 = engine("render").vid
+		print(string.format("  render.vid before the first frame: %dx%d", vid0.width, vid0.height))
 		local sc = backend.scene
 		local gl_draw = engine("gl_draw")
 		local st0 = table.clone(gl_draw.stats)
@@ -303,6 +305,27 @@ task.spawn(function()
 			end
 		end
 		print(string.format("  alias models with skin frames: %d, without: %d", withsf, without))
+		-- the local player's models in r_refdef.scene: RENDER_VIEWMODEL (4) = the first-person weapon,
+		-- RENDER_EXTERIORMODEL (8) = the player's own body (hidden in first person by the renderimask)
+		local rs = engine("render").r_refdef.scene
+		for i = 1, rs.numentities do
+			local ent = rs.entities[i]
+			local fl = ent.flags or 0
+			if bit32.band(fl, 12) ~= 0 then
+				print(
+					string.format(
+						"  scene entity %d: %s flags %d (%s%s), drawn: %s, record mode %s",
+						i,
+						tostring(ent.model and ent.model.name),
+						fl,
+						if bit32.band(fl, 4) ~= 0 then "VIEWMODEL " else "",
+						if bit32.band(fl, 8) ~= 0 then "EXTERIORMODEL" else "",
+						tostring(sc.ents[ent] ~= nil),
+						tostring(sc.ents[ent] and sc.ents[ent].mode)
+					)
+				)
+			end
+		end
 		local st = gl_draw.stats
 		local function per(k: string): number
 			return (st[k] - st0[k]) / frames

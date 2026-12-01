@@ -16,6 +16,9 @@
 					"$className": "Folder",
 					"render": {
 						"$path": "platform/render"
+					},
+					"input": {
+						"$path": "platform/input"
 					}
 				},
 				"game": {
