@@ -1,0 +1,51 @@
+{
+	"name": "XonoticClientView",
+	"tree": {
+		"$className": "DataModel",
+		"Workspace": {
+			"$className": "Workspace"
+		},
+		"ReplicatedStorage": {
+			"Xonotic": {
+				"$className": "Folder",
+				"engine": {
+					"$path": "engine"
+				},
+				"platform": {
+					"$className": "Folder",
+					"render": {
+						"$path": "platform/render"
+					}
+				}
+			},
+			"ClientView": {
+				"$path": "tools/studio/clientview"
+			}
+		},
+		"ServerStorage": {
+			"XonoticGame": {
+				"$className": "Folder",
+				"progs": {
+					"$path": "game/generated/progs"
+				},
+				"csprogs": {
+					"$path": "game/generated/csprogs"
+				},
+				"vfs": {
+					"$path": "game/generated/vfs"
+				}
+			}
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService"
+		},
+		"StarterPlayer": {
+			"$className": "StarterPlayer"
+		},
+		"Lighting": {
+			"$properties": {
+				"Technology": "Future"
+			}
+		}
+	}
+}

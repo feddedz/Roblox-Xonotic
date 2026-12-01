@@ -30,10 +30,11 @@ local band = bit32.band
 
 -- model_shared.h (the flags read here)
 local MATERIALFLAG_NODRAW = 0x00000200
-local Q3RGBGEN_VERTEX = 6 -- r_qshader.h q3rgbgen_t: IDENTITY 1, ..., VERTEX 6? (read from the engine when present)
-local Q3RGBGEN_LIGHTINGDIFFUSE = 4
-local Q3ALPHAGEN_VERTEX = 6
-local Q3ALPHAGEN_LIGHTINGSPECULAR = 3
+-- r_qshader.h q3rgbgen_e / q3alphagen_e (engine/model_shared.luau Q3RGBGEN / Q3ALPHAGEN; State.shaderconst
+-- takes the engine's tables when install() has them)
+local Q3RGBGEN_VERTEX = 8
+local Q3RGBGEN_LIGHTINGDIFFUSE = 5
+local Q3ALPHAGEN_VERTEX = 7
 local GL_ONE, GL_ZERO, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA = 1, 0, 0x0302, 0x0303
 
 export type Image = { id: number, vpath: string }
@@ -339,11 +340,14 @@ local function shaderMaterialName(st: State, texname: string): string?
 	local RGB_VERTEX = K.Q3RGBGEN_VERTEX or Q3RGBGEN_VERTEX
 	local RGB_DIFFUSE = K.Q3RGBGEN_LIGHTINGDIFFUSE or Q3RGBGEN_LIGHTINGDIFFUSE
 	local A_VERTEX = K.Q3ALPHAGEN_VERTEX or Q3ALPHAGEN_VERTEX
-	local _ = Q3ALPHAGEN_LIGHTINGSPECULAR
 	local lightmaplayer, rgbgenvertexlayer, rgbgendiffuselayer = -1, -1, -1
 	for i = 0, shader.numlayers - 1 do
 		local l = layers[i + 1]
-		if l.texturename ~= nil and type(l.texturename[1]) == "string" and string.lower(l.texturename[1]) == "$lightmap" then
+		if
+			l.texturename ~= nil
+			and type(l.texturename[1]) == "string"
+			and string.lower(l.texturename[1]) == "$lightmap"
+		then
 			lightmaplayer = i
 		end
 		if l.rgbgen and l.rgbgen.rgbgen == RGB_VERTEX then
@@ -355,18 +359,15 @@ local function shaderMaterialName(st: State, texname: string): string?
 	end
 	local l0, l1 = layers[1], layers[2]
 	local materiallayer
+	-- (terrain blend: materiallayer 1; $lightmap first: materiallayer 1 too; C has the two branches separately)
 	if
-		shader.numlayers >= 2
-		and l1.alphagen
-		and l1.alphagen.alphagen == A_VERTEX
-		and (l0.blendfunc[1] == GL_ONE and l0.blendfunc[2] == GL_ZERO and not l0.alphatest)
-		and (
-			(l1.blendfunc[1] == GL_SRC_ALPHA and l1.blendfunc[2] == GL_ONE_MINUS_SRC_ALPHA)
-			or (l1.blendfunc[1] == GL_ONE and l1.blendfunc[2] == GL_ZERO and l1.alphatest)
-		)
+		lightmaplayer == 0
+		or shader.numlayers >= 2
+			and l1.alphagen
+			and l1.alphagen.alphagen == A_VERTEX
+			and (l0.blendfunc[1] == GL_ONE and l0.blendfunc[2] == GL_ZERO and not l0.alphatest)
+			and ((l1.blendfunc[1] == GL_SRC_ALPHA and l1.blendfunc[2] == GL_ONE_MINUS_SRC_ALPHA) or (l1.blendfunc[1] == GL_ONE and l1.blendfunc[2] == GL_ZERO and l1.alphatest))
 	then
-		materiallayer = 1
-	elseif lightmaplayer == 0 then
 		materiallayer = 1
 	elseif lightmaplayer >= 1 then
 		materiallayer = lightmaplayer - 1

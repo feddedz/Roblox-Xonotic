@@ -40,6 +40,7 @@ Copyright (C) 1996-1997 Id Software, Inc. (DarkPlaces client.h; GPLv2 or later, 
 local cmd = require("./cmd")
 local cvar = require("./cvar")
 local lhnet = require("./lhnet")
+local matrixlib = require("./matrixlib")
 
 local client = {}
 
@@ -154,6 +155,27 @@ function client.entity_render_New(): any
 		},
 		skeleton = nil, -- skeleton_t * (prvm_cmds.EdictFrameBlend's skeleton), nil = NULL
 		decalsystem = nil, -- decalsystem_t (the renderer), nil = zeroed
+		-- the members cl_main.c CL_UpdateRenderEntity / CL_SetEntityColormapColors / CL_UpdateEntityShading set
+		inversematrix = nil, -- matrix4x4_t, nil = zeroed
+		mins = { 0, 0, 0 },
+		maxs = { 0, 0, 0 },
+		colormap_pantscolor = { 0, 0, 0 },
+		colormap_shirtcolor = { 0, 0, 0 },
+		internaleffects = 0,
+		render_fullbright = { 0, 0, 0 },
+		render_glowmod = { 0, 0, 0 },
+		render_modellight_ambient = { 0, 0, 0 },
+		render_modellight_diffuse = { 0, 0, 0 },
+		render_modellight_lightdir = { 0, 0, 0 },
+		render_modellight_specular = { 0, 0, 0 },
+		render_lightmap_ambient = { 0, 0, 0 },
+		render_lightmap_diffuse = { 0, 0, 0 },
+		render_lightmap_specular = { 0, 0, 0 },
+		render_rtlight_diffuse = { 0, 0, 0 },
+		render_rtlight_specular = { 0, 0, 0 },
+		render_modellight_forced = false,
+		render_rtlight_disabled = false,
+		last_trace_visibility = 0, -- double
 	}
 end
 
@@ -482,6 +504,39 @@ function client.CL_ClearStruct(cl: any)
 	cl.world = nil -- L1474 (world_t of engine/world.luau, created by CL_SetupWorldModel)
 	cl.lastdeathorigin = { 0, 0, 0 } -- L1480
 	cl.engineskeletonobjects = nil -- L1488
+	-- the members of view.c / cl_main.c's scene path (engine/view.luau, engine/cl_main.luau)
+	cl.stairsmoothz = 0 -- L1127 (float)
+	cl.stairsmoothtime = 0 -- L1128 (double)
+	cl.gunangles_prev = { 0, 0, 0 } -- L1171
+	cl.gunangles_highpass = { 0, 0, 0 }
+	cl.gunangles_adjustment_lowpass = { 0, 0, 0 }
+	cl.gunangles_adjustment_highpass = { 0, 0, 0 }
+	cl.gunorg_prev = { 0, 0, 0 } -- L1176
+	cl.gunorg_highpass = { 0, 0, 0 }
+	cl.gunorg_adjustment_lowpass = { 0, 0, 0 }
+	cl.gunorg_adjustment_highpass = { 0, 0, 0 }
+	cl.pitchvel = 0 -- L1183 (float)
+	cl.nodrift = false -- L1184
+	cl.driftmove = 0 -- L1185 (float)
+	cl.laststop = 0 -- L1186 (double)
+	cl.oldonground = false -- L1204
+	cl.lastongroundtime = 0 -- L1205 (double)
+	cl.hitgroundtime = 0 -- L1206 (double)
+	cl.bob2_smooth = 0 -- L1207 (float)
+	cl.bobfall_speed = 0 -- L1208 (float)
+	cl.bobfall_swing = 0 -- L1209 (float)
+	cl.calcrefdef_prevtime = 0 -- L1210 (double)
+	cl.deathfade = 0 -- L1231 (float)
+	cl.viewent = nil -- L1289 entity_t viewent (created by CL_ClearState: entity_New needs protocol.luau)
+	cl.qw_modelindex_spike, cl.qw_modelindex_flag = 0, 0 -- L1442-1444
+	cl.qw_intermission_origin = { 0, 0, 0 } -- L1447
+	cl.qw_intermission_angles = { 0, 0, 0 } -- L1448
+	cl.qw_num_nails = 0 -- L1451
+	cl.qw_nails = {} -- L1452 vec_t qw_nails[255][6] (0-based rows)
+	cl.qw_weaponkick = 0 -- L1454 (float)
+	cl.csqc_viewmodelmatrixfromengine = matrixlib.new() -- L1468
+	cl.csqc_listenermatrix = matrixlib.new() -- L1469
+	cl.csqc_usecsqclistener = false -- L1470
 end
 
 -- client_state_t cl (client.h L1099-1490)
@@ -494,6 +549,9 @@ client.CL_ClearStruct(client.cl)
 	cvar.cls_state_dedicated) cannot run yet. Until the renderer sets client.renderer_available, a non-dedicated
 	host keeps cvar.cls_state_dedicated true (so it also echoes SV_BroadcastPrint and skips the CVAR_USERINFO
 	CL_SetInfo of cvar.c like a dedicated server); the engine modules of the client read client.cls.state itself.
+	A render backend (platform/render) sets client.renderer_available = true when it installs; cl_main.CL_Init and
+	every non-dedicated host frame (host.Host_Main_Frame, before the commands run) call CL_StateChanged, so a
+	listen server's `map` then loads models the non-dedicated way. Headless (no backend) nothing changes.
 ]]
 client.renderer_available = false
 

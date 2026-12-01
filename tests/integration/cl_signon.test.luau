@@ -11,6 +11,14 @@
 -- With the compiled client QuakeC (game/generated/csprogs) CL_VM_Init loads csprogs.dat and runs CSQC_Init, the
 -- reply to "spawn" parses through the CSQC temp entities to svc_signonnum 3 and signon 4 is a requirement; without
 -- it (or with CLSIGNON_STRICT=0) the test only requires signon 3 and does not stand in for anything.
+-- Every client frame also runs the scene path (host.Host_Client_Frame: cl_main.CL_UpdateWorld and
+-- cl_screen.CL_UpdateScreen -> csprogs.CL_VM_UpdateView): first CLSIGNON_FRAMES frames with no render backend
+-- (render.backend / cl_screen.hooks / the DrawQ_* hooks nil, logged NOT YET PORTED once), then CLSIGNON_RFRAMES
+-- (default 300) frames with a recording backend installed by this test: per frame the scene the client QuakeC
+-- built (world entity, entities with models: finite matrices inside the world bounds, frameblend weights summing to
+-- 1, alpha / scale / colormod), r_refdef.view.matrix against the player on the server (origin + view_ofs) and
+-- cl.viewangles, and the 2D draw hooks (the HUD) counted by C name; every backend / screen hook hit is printed
+-- (the list the Roblox backend works from).
 -- Printed: the client builtins hit as stubs (number, name, count; engine/clvm_cmds.luau is another port), the
 -- csqc entity counts and the time per frame. Every `NOT YET PORTED` line printed during the run is the map of
 -- what the client still needs.
@@ -254,6 +262,15 @@ return function(ctx: t.Ctx)
 	local cls, cl = client.cls, client.cl
 	cls.state = client.ca_disconnected
 	client.CL_StateChanged()
+	-- Host_Init's client part before CL_Init (host.c L1286-1299): R_Modules_Init / Palette_Init / VID_Init /
+	-- Render_Init (engine/render.luau: palette tables, gl_rmain.c cvars); the platform's window is 1024x768 here
+	local render = require("../../engine/render")
+	local okr, er = pcall(function()
+		render.Palette_Init()
+		render.Render_Init()
+	end)
+	t.ok(ctx, okr, "Palette_Init / Render_Init: " .. tostring(er))
+	render.vid.width, render.vid.height = 1024, 768
 	local okinit, einit = pcall(cl_main.CL_Init)
 	t.ok(ctx, okinit, "CL_Init: " .. tostring(einit))
 	-- (in C the client cvars exist before the configs run; here CL_Init comes after them, so the one client
@@ -514,6 +531,293 @@ return function(ctx: t.Ctx)
 			cl.num_entities
 		)
 	)
+
+	-- the in-game frames above ran CL_UpdateWorld + CL_UpdateScreen (CL_VM_UpdateView) with no render backend
+	-- (render.backend / cl_screen.hooks / the DrawQ_* hooks nil: each logged NOT YET PORTED once)
+	if reached4 and havecsqc then
+		print("  --- phase: recording render backend ---")
+		local cl_screen = require("../../engine/cl_screen")
+		local prvm_cmds = require("../../engine/prvm_cmds")
+		local mathlib = require("../../engine/mathlib")
+		local rframes = tonumber(process.env.CLSIGNON_RFRAMES) or 300
+		-- every backend / cl_screen hook name hit, with its count
+		local hits: { [string]: number } = {}
+		local function recorder(tbl: any, prefix: string)
+			setmetatable(tbl, {
+				__index = function(_: any, name: string): any
+					return function(): any
+						local k = prefix .. name
+						hits[k] = (hits[k] or 0) + 1
+						return nil
+					end
+				end,
+			})
+		end
+		-- the 2D draw hooks of prvm_cmds (the HUD of the client QuakeC), wrapped when set, counted by C name
+		local DRAW2D = {
+			"DrawQ_Pic",
+			"DrawQ_RotPic",
+			"DrawQ_SuperPic",
+			"DrawQ_Fill",
+			"DrawQ_Line",
+			"DrawQ_String_Scale",
+			"DrawQ_SetClipArea",
+			"DrawQ_ResetClipArea",
+			"DrawQ_Mesh",
+			"DrawQ_RecalcView",
+		}
+		local saved2d: { [string]: any } = {}
+		local draw2d: { [string]: number } = {}
+		for _, name in DRAW2D do
+			local orig = prvm_cmds.hooks[name]
+			saved2d[name] = orig or false
+			prvm_cmds.hooks[name] = function(...: any): any
+				draw2d[name] = (draw2d[name] or 0) + 1
+				if orig then
+					return orig(...)
+				end
+				return nil
+			end
+		end
+
+		-- per-frame checks inside the backend's R_RenderView (the scene CSQC_UpdateView built)
+		local world = cl.worldmodel
+		local wmin, wmax = world.normalmins, world.normalmaxs
+		local stats =
+			{ views = 0, worldok = 0, ents = 0, badmatrix = 0, outside = 0, badblend = 0, badattr = 0, csqcoutside = 0 }
+		local bymodel: { [string]: number } = {}
+		local badattrwhat: string? = nil
+		local outsidewhat: string? = nil
+		local viewnear, viewfwd, viewchecked = 0, 0, 0
+		local maxviewdist = 0
+		local sprog: any = cvar.prvm_prog_list[0]
+		local oofs, vofs = prvm_edict.FieldOfs(sprog, "origin"), prvm_edict.FieldOfs(sprog, "view_ofs")
+		local function finite(x: number): boolean
+			return x == x and x ~= math.huge and x ~= -math.huge
+		end
+		render.backend = {} :: any
+		recorder(render.backend, "render.backend.")
+		rawset(render.backend, "R_RenderView", function(rd: any)
+			hits["render.backend.R_RenderView"] = (hits["render.backend.R_RenderView"] or 0) + 1
+			local scene = rd.scene
+			stats.views += 1
+			if scene.worldentity and scene.worldentity.model == cl.worldmodel and scene.worldmodel == cl.worldmodel then
+				stats.worldok += 1
+			end
+			local first = stats.views == 1
+			for i = 1, scene.numentities do
+				local e = scene.entities[i]
+				if e.model then
+					stats.ents += 1
+					if first then
+						bymodel[e.model.name] = (bymodel[e.model.name] or 0) + 1
+					end
+					local m = e.matrix and e.matrix.m
+					local ok = m ~= nil
+					if m then
+						for r = 1, 4 do
+							for c2 = 1, 4 do
+								ok = ok and finite(m[r][c2])
+							end
+						end
+					end
+					if not ok then
+						stats.badmatrix += 1
+					else
+						local o = { m[1][4], m[2][4], m[3][4] }
+						for k = 1, 3 do
+							if (o[k] < wmin[k] - 64 or o[k] > wmax[k] + 64) and e.entitynumber > 32768 then
+								-- (a client-side QuakeC entity moved by the CSQC's own physics, e.g. a gib: counted,
+								-- not checked: its position is the QC's, not this engine path's)
+								stats.csqcoutside += 1
+								break
+							elseif o[k] < wmin[k] - 64 or o[k] > wmax[k] + 64 then
+								stats.outside += 1
+								if not outsidewhat then
+									outsidewhat = string.format(
+										"%s entitynumber %d flags %d at %.1f %.1f %.1f (world %.0f %.0f %.0f .. %.0f %.0f %.0f)",
+										e.model.name,
+										e.entitynumber,
+										e.flags,
+										o[1],
+										o[2],
+										o[3],
+										wmin[1],
+										wmin[2],
+										wmin[3],
+										wmax[1],
+										wmax[2],
+										wmax[3]
+									)
+								end
+								break
+							end
+						end
+					end
+					if (e.model.numframes or 0) > 0 and not e.skeleton then
+						local sum = 0
+						for _, b in e.frameblend do
+							sum += b.lerp
+						end
+						if math.abs(sum - 1) > 1e-4 then
+							stats.badblend += 1
+						end
+					end
+					local cm = e.colormod
+					if
+						not (e.alpha > 0 and e.alpha <= 1)
+						or not (finite(e.scale) and e.scale > 0)
+						or not (finite(cm[1]) and finite(cm[2]) and finite(cm[3]))
+					then
+						stats.badattr += 1
+						if not badattrwhat then
+							badattrwhat = string.format(
+								"%s alpha %s scale %s colormod %s %s %s",
+								e.model.name,
+								tostring(e.alpha),
+								tostring(e.scale),
+								tostring(cm[1]),
+								tostring(cm[2]),
+								tostring(cm[3])
+							)
+						end
+					end
+				end
+			end
+			-- the main view against the client's player on the server (origin + view_ofs) and view angles
+			do
+				local vm = rd.view.matrix.m
+				local e = slot + 1
+				local base = e * sprog.entityfields
+				local d = 0
+				for k = 0, 2 do
+					local so = buffer.readf32(sprog.edictsfields, (base + oofs + k) * 4)
+						+ buffer.readf32(sprog.edictsfields, (base + vofs + k) * 4)
+					d = math.max(d, math.abs(so - vm[k + 1][4]))
+				end
+				local fwd = { 0, 0, 0 }
+				mathlib.AngleVectors(cl.viewangles, fwd, nil, nil)
+				local dot = fwd[1] * vm[1][1] + fwd[2] * vm[2][1] + fwd[3] * vm[3][1]
+				viewchecked += 1
+				if d <= 64 then
+					viewnear += 1
+				end
+				if d > maxviewdist then
+					maxviewdist = d
+				end
+				if dot > 0.99 then
+					viewfwd += 1
+				end
+			end
+			return nil
+		end)
+		cl_screen.hooks = {} :: any
+		recorder(cl_screen.hooks, "cl_screen.hooks.")
+
+		local tsum2, tmax2, nrun2 = 0, 0, 0
+		for _ = 1, rframes do
+			local t0 = os.clock()
+			local okf = frame()
+			local dt = os.clock() - t0
+			if not okf then
+				break
+			end
+			nrun2 += 1
+			tsum2 += dt
+			tmax2 = math.max(tmax2, dt)
+		end
+		t.ok(ctx, frameerr == nil, "recording-backend frames run without an engine or QC error: " .. tostring(frameerr))
+		t.eq(ctx, nrun2, rframes, "every recording-backend frame ran")
+		t.ok(
+			ctx,
+			stats.views >= rframes * 9 // 10,
+			string.format("the backend's R_RenderView ran per frame (%d views in %d frames)", stats.views, nrun2)
+		)
+		t.eq(ctx, stats.worldok, stats.views, "r_refdef.scene holds the world entity (model = cl.worldmodel)")
+		local nmodels, list = 0, {}
+		for name, n in bymodel do
+			nmodels += n
+			table.insert(list, string.format("%s x%d", name, n))
+		end
+		table.sort(list)
+		print(
+			string.format(
+				"  scene entities with models (first view): %d; over all views %d, csqc entities outside the world %d",
+				nmodels,
+				stats.ents,
+				stats.csqcoutside
+			)
+		)
+		for _, s in list do
+			print("    " .. s)
+		end
+		t.ok(ctx, nmodels >= 5, "a plausible number of scene entities with models: " .. nmodels)
+		t.eq(ctx, stats.badmatrix, 0, "every scene entity has a finite matrix")
+		t.eq(
+			ctx,
+			stats.outside,
+			0,
+			"every scene entity origin lies inside the world bounds (+64) (first outside: "
+				.. tostring(outsidewhat)
+				.. ")"
+		)
+		t.eq(ctx, stats.badblend, 0, "frameblend weights sum to 1 where the model has frames")
+		t.eq(
+			ctx,
+			stats.badattr,
+			0,
+			"alpha in (0, 1], scale > 0, colormod finite (first bad: " .. tostring(badattrwhat) .. ")"
+		)
+		t.ok(
+			ctx,
+			viewnear >= viewchecked * 9 // 10,
+			string.format(
+				"r_refdef.view.matrix origin within 64 of the player's origin + view_ofs (%d of %d views, max %.1f)",
+				viewnear,
+				viewchecked,
+				maxviewdist
+			)
+		)
+		t.ok(
+			ctx,
+			viewfwd >= viewchecked * 9 // 10,
+			string.format("the view forward vector matches cl.viewangles (%d of %d views)", viewfwd, viewchecked)
+		)
+		local n2d, l2d = 0, {}
+		for name, n in draw2d do
+			n2d += n
+			table.insert(l2d, string.format("%s x%d", name, n))
+		end
+		table.sort(l2d)
+		print(string.format("  2D draw hook calls (HUD) in %d frames: %d", nrun2, n2d))
+		for _, s in l2d do
+			print("    " .. s)
+		end
+		t.ok(ctx, n2d > 0, "the 2D draw hooks receive calls (the HUD)")
+		local lh = {}
+		for name, n in hits do
+			table.insert(lh, string.format("%s x%d", name, n))
+		end
+		table.sort(lh)
+		print(string.format("  backend / screen hooks hit in %d frames:", nrun2))
+		for _, s in lh do
+			print("    " .. s)
+		end
+		print(
+			string.format(
+				"  timing (recording backend): %d frames, %.2f ms per frame (server + client), max %.2f ms",
+				nrun2,
+				if nrun2 > 0 then tsum2 / nrun2 * 1000 else 0,
+				tmax2 * 1000
+			)
+		)
+		-- the backend stays recorded-free for the next test
+		render.backend = {} :: any
+		cl_screen.hooks = {} :: any
+		for name, orig in saved2d do
+			prvm_cmds.hooks[name] = if orig then orig else nil
+		end
+	end
 
 	printstubs("connect + in game")
 	print(string.format("  client QC warnings: %d", qcwarnings))
