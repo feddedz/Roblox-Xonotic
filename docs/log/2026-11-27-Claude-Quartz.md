@@ -436,3 +436,35 @@ tests/integration/cl_signon.test.luau.
   so their commands and cvars do not exist yet. CL_SetInfo userinfo propagation (cvar.c) not ported.
   Host_ShutdownServer in Host_Map_f not ported. The spectator's per-frame 14-byte reliable message is a QC
   temp entity (net id 108), not identified further.
+---
+
+# Part 9 — M8-SOUND (2026-12-01)
+
+## Done (Helper F)
+- **engine/snd_main.luau:** all of snd_main.c in C order (cvars, play / stopsound / soundlist commands, sfx
+  list, SND_PickChannel, SND_Spatialize with every per-channel volume cvar, ReplayGain and the SPATIAL_*
+  methods, S_StartSound*, static sounds, S_Update), plus metadata-only parts of snd_mem.c / snd_wav.c /
+  snd_ogg.c and snd_mix.c's play-position bookkeeping. DarkPlaces' software mixer and the decoders are not
+  ported: Roblox mixes. The mixer clock is simulated as the release's SDL2 callbacks (2,048 frames at 48 kHz),
+  so positions, loops and ends fall on C's block boundaries (callbacks are tied to the client frame's
+  realtime instead of running asynchronously).
+- **engine/cd_shared.luau:** all of cd_shared.c (`cd` command, fake tracks from sound/cdtracks, playlists).
+- **Backend** `snd_main.backend = { LoadSfx, FileExists, ChannelStart, ChannelUpdate, ChannelStop, Frame }`;
+  **platform/sound** (G-065): one pooled voice per engine channel, the engine's own left / right volumes,
+  pitch, loop regions, start offsets, pause; Roblox's distance model is not used.
+- **tools/sounds/sound_info.py → game/generated/soundinfo:** rate / channels / frames / loop start /
+  ReplayGain of 849 sound files read from the file headers as snd_wav.c / snd_ogg.c read them; 0 mismatches
+  against assets/manifest/audio-plan.tsv.
+- host.luau: S_Init + CDAudio_Init after Render_Init, S_Startup at the end of the client init, S_Update +
+  CDAudio_Update in the client frame. All S_* / CDAudio_* hooks are set by `snd_main.install()`.
+- cl_play_input run: 33 channel starts (15 static map sounds, music `sound/cdtracks/stairs.ogg` at 0.2386,
+  spawn, footsteps, `weapons/shotgun_fire.wav` twice, ricochets and casings panned), 23 voices at peak, no
+  `NOT YET PORTED: S_*` line left.
+
+## Problems / left open
+- PVS occlusion of sounds needs Mod_BSP_PointInLeaf (model_brush.luau): logged once, sounds behind walls are
+  not halved yet. Video-capture sound not ported.
+- Not heard yet: the Roblox side ran only against a fake env. Boot scripts must call
+  `sound.install(sound.robloxEnv(soundinfo, audio_assets, {...}))` and the Rojo projects must map
+  game/generated/soundinfo.
+- Not checked against C: snd_main / cd_shared (unit + match tests; expected volumes derived by hand).

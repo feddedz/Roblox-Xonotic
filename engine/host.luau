@@ -121,13 +121,17 @@ function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: num
 	if opts and opts.client then
 		-- Host_Init's client part (host.c L1283-1300), before Cmd_SaveInitState and the configs, so the configs
 		-- find every client cvar, command and key binding: R_Modules_Init(); Palette_Init(); (MR_Init_Commands: no
-		-- menu VM) VID_Shared_Init(); (VID_Init: the platform's) Render_Init(); (S_Init, CDAudio_Init: no sound)
+		-- menu VM) VID_Shared_Init(); (VID_Init: the platform's) Render_Init(); S_Init(); CDAudio_Init();
 		-- Key_Init(); CL_Init();
 		local render: any = (require :: any)("./render")
 		render.Palette_Init()
 		local vid_shared: any = (require :: any)("./vid_shared")
 		vid_shared.VID_Shared_Init()
 		render.Render_Init()
+		local snd_main: any = (require :: any)("./snd_main")
+		snd_main.S_Init()
+		local cd_shared: any = (require :: any)("./cd_shared")
+		cd_shared.CDAudio_Init()
 		local keys: any = (require :: any)("./keys")
 		keys.reset_state()
 		keys.Key_Init()
@@ -151,6 +155,12 @@ function host.Host_Init_Dedicated(opts: { com_argv: { string }?, maxclients: num
 	host.sv_timer = 0
 	prvm_edict.realtime = 0
 	cmd.realtime = 0
+	if opts and opts.client then
+		-- SCR_BeginLoadingPlaque(true) after the configs -> Host_StartVideo(): its sound part (VID_Start ->
+		-- VID_OpenSystems -> S_Startup, then CDAudio_Startup), at realtime 0 as in C
+		local snd_main: any = (require :: any)("./snd_main")
+		snd_main.Host_StartVideo()
+	end
 end
 
 --[[
@@ -465,8 +475,9 @@ host.vid_activewindow = true
 	(vid_activewindow ? cl_maxfps : cl_maxidlefps).value < 1))`). Ported: the frame time decision, cl.oldtime /
 	cl.time, CL_Input, NetConn_ClientFrame, CL_SendMove, CL_UpdateWorld (engine/cl_main.luau), CL_UpdateScreen
 	(engine/cl_screen.luau), CL_MeshEntities_Reset (a stub there), the reset of the mouse input.
-	NOT YET PORTED (logged once): Collision_Cache_NewFrame, CL_ReadDemoMessage (cl_demo.c), CL_Video_Frame,
-	S_Update, CDAudio_Update; the cl_maxfps_alwayssleep Sys_Sleep (the caller's wait between calls is the sleep);
+	S_Update and CDAudio_Update (engine/snd_main.luau, engine/cd_shared.luau).
+	NOT YET PORTED (logged once): Collision_Cache_NewFrame, CL_ReadDemoMessage (cl_demo.c), CL_Video_Frame;
+	the cl_maxfps_alwayssleep Sys_Sleep (the caller's wait between calls is the sleep);
 	cls.capturevideo (no video capture).
 ]]
 -- port: host.c Host_Main L667-1077 @xonotic-v0.8.6 (the client operations block, L935-1056)
@@ -566,8 +577,9 @@ function host.Host_Client_Frame()
 	clmod("cl_main").CL_MeshEntities_Reset()
 	--	R_TimeReport("render");
 
-	-- update audio
-	notPorted("S_Update (snd_main.c)")
+	-- update audio: S_Update(cl.csqc_usecsqclistener ? &cl.csqc_listenermatrix : &r_refdef.view.matrix);
+	-- CDAudio_Update() (engine/snd_main.luau Host_UpdateAudio)
+	clmod("snd_main").Host_UpdateAudio()
 
 	-- reset gathering of mouse input
 	cl_input().in_mouse_x = 0

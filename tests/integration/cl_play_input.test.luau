@@ -69,6 +69,57 @@ return function(ctx: t.Ctx)
 		end
 	end
 	fs.SetProvider(p)
+	-- M8-SOUND: the Roblox sound backend (platform/sound) with a recording fake env; every ChannelStart is logged
+	local snd_main = require("../../engine/snd_main")
+	local savedbackend = snd_main.backend
+	local sndlog: { string } = {}
+	local sndok = lfs.isFile("game/generated/soundinfo/init.luau")
+	local sndbackend: any = nil
+	if sndok then
+		local function fakeinst(className: string): any
+			local o: any = { ClassName = className, TimePosition = 0, IsReady = true }
+			function o.Play(_self: any) end
+			function o.Stop(_self: any) end
+			return o
+		end
+		sndbackend = require("../../platform/sound").install({
+			soundinfo = (require :: any)("../../game/generated/soundinfo"),
+			assets = require("../../platform/sound/audio_assets") :: any,
+			new = fakeinst,
+			parent = {},
+			now = function(): number
+				return prvm_edict.realtime
+			end,
+			range = function(a: number, b: number): any
+				return { Min = a, Max = b }
+			end,
+			layout = { Mono = "Mono", Stereo = "Stereo" },
+			wire = function(src: any, sp: string, dst: any, dp: string): any
+				return { SourceInstance = src, SourceName = sp, TargetInstance = dst, TargetName = dp }
+			end,
+		})
+		local start = sndbackend.ChannelStart
+		sndbackend.ChannelStart = function(i: number, ch: any)
+			start(i, ch)
+			if #sndlog < 400 then
+				table.insert(
+					sndlog,
+					string.format(
+						"t=%.3f ch %d ent %d chan %d %s vol %.4f/%.4f speed %.3f",
+						prvm_edict.realtime,
+						i,
+						ch.entnum,
+						ch.entchannel,
+						ch.sfx.name,
+						ch.volume[0],
+						ch.volume[1],
+						ch.mixspeed
+					)
+				)
+			end
+		end
+		snd_main.backend = sndbackend
+	end
 	host.Host_Init_Dedicated({ maxclients = 8, client = true })
 	server.Clear()
 	host_cmd.sv_active = false
@@ -776,6 +827,29 @@ return function(ctx: t.Ctx)
 	end
 	t.eq(ctx, #qcwarnings, 0, "no QC warning (VM_Warning / PRVM errors) in server or client QC")
 	t.ok(ctx, frameerr == nil, "no engine or QC error in the frames: " .. tostring(frameerr))
+
+	if sndok then
+		print(
+			string.format(
+				"  sound: %d channel starts, %d stops (%d ended), peak %d active voices, %d without asset, %d resyncs",
+				sndbackend.stats.starts,
+				sndbackend.stats.stops,
+				sndbackend.stats.ended,
+				sndbackend.stats.peak,
+				sndbackend.stats.missing,
+				sndbackend.stats.resyncs
+			)
+		)
+		local fired = false
+		for _, l in sndlog do
+			print("  sound: " .. l)
+			if string.find(l, "shotgun_fire", 1, true) then
+				fired = true
+			end
+		end
+		t.ok(ctx, fired, "firing the shotgun started weapons/shotgun_fire on a sound channel")
+	end
+	snd_main.backend = savedbackend
 
 	finish()
 end
