@@ -403,8 +403,8 @@ function cl_main.CL_ClearState()
 	end
 	cl.lightstyle = lightstyle
 	cl.brushmodel_entities = {} -- (int[max_brushmodel_entities])
-	cl.particles = {} -- (particle_t[max_particles]: the particle code is not ported)
-	cl.decals = {} -- (decal_t[max_decals]: the decal code is not ported)
+	cl.particles = {} -- (particle_t[max_particles], 0-based, nil = zeroed: engine/cl_particles.luau)
+	cl.decals = {} -- (decal_t[max_decals], 0-based, nil = zeroed: engine/cl_particles.luau)
 	cl.showlmps = nil
 
 	-- LordHavoc: have to set up the baseline info for alpha and other stuff
@@ -3109,7 +3109,7 @@ function cl_main.CL_Init()
 	)
 
 	lazy("cl_parse").CL_Parse_Init()
-	notPorted("CL_Particles_Init (cl_particles.c)")
+	lazy("cl_particles").CL_Particles_Init()
 	lazy("cl_screen").CL_Screen_Init()
 	cl_main.CL_MeshEntities_Init()
 

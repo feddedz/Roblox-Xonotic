@@ -19,6 +19,9 @@
 					},
 					"input": {
 						"$path": "platform/input"
+					},
+					"sound": {
+						"$path": "platform/sound"
 					}
 				},
 				"game": {
@@ -28,6 +31,9 @@
 					},
 					"picsizes": {
 						"$path": "game/generated/picsizes"
+					},
+					"soundinfo": {
+						"$path": "game/generated/soundinfo"
 					}
 				}
 			},

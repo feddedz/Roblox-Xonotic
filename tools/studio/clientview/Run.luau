@@ -7,8 +7,13 @@
 	    require(game.ReplicatedStorage.ClientView.Run).start()
 	    require(game.ReplicatedStorage.ClientView.Run).stop()
 	Options: start({ map = "stormkeep", bots = 4, camera = true, maxAnimatedVertices = math.huge, input = false,
-	spectate = false }): input = true installs platform/input (keyboard / mouse play; the viewport must have focus,
-	edit-mode shortcuts may take keys); spectate = true sets sv_spectate 1 (default 0: a playing first-person view).
+	spectate = false, composeAlpha = true }): input = true installs platform/input (keyboard / mouse play; the
+	viewport must have focus, edit-mode shortcuts may take keys); spectate = true sets sv_spectate 1 (default 0: a
+	playing first-person view); composeAlpha = false draws the particle font jpg without its _alpha image.
+	Backends installed before Host_Init: platform/render (3D), platform/render/draw2d (HUD),
+	platform/render/particles (particles and old decals into Workspace.XonoticScene.Particles; counters
+	ParticlesAlive, ParticleQuads, ParticleMeshes, ParticleFrameMs) and platform/sound (engine/snd_main.luau's
+	channels as Audio API voices under SoundService.XonoticAudio).
 	ClientMatch.luau boots (backends, Host_Init with the client, map + bots, which connects, signon) with yields; then every Heartbeat
 	runs one host frame (server + client: Host_Client_Frame's CL_UpdateScreen draws through both backends: the 3D
 	scene into Workspace.XonoticScene, the HUD (platform/render/draw2d.luau) into StarterGui.XonoticHUD.Canvas).
@@ -33,6 +38,8 @@ Run.running = false
 Run.backend = nil :: any
 Run.draw2d = nil :: any
 Run.input = nil :: any
+Run.particles = nil :: any
+Run.sound = nil :: any
 
 local function req(inst: Instance?): any
 	return (require :: any)(inst)
@@ -67,6 +74,7 @@ function Run.start(opts: {
 	maxAnimatedVertices: number?,
 	input: boolean?,
 	spectate: boolean?,
+	composeAlpha: boolean?,
 }?)
 	if Run.running then
 		return
@@ -116,6 +124,12 @@ function Run.start(opts: {
 			task.wait()
 			local picsizes = req(gamegen:FindFirstChild("picsizes"))
 			task.wait()
+			local soundinfo = req(gamegen:FindFirstChild("soundinfo"))
+			local soundFolder = platform:FindFirstChild("sound") :: Instance
+			local soundModule = req(soundFolder)
+			local audioAssets = req(soundFolder:FindFirstChild("audio_assets"))
+			local particlesModule = req(renderModule:FindFirstChild("particles"))
+			task.wait()
 			local cam = workspace.CurrentCamera
 			local vp = cam.ViewportSize
 			ClientMatch.boot({
@@ -158,6 +172,40 @@ function Run.start(opts: {
 					if opts and opts.maxAnimatedVertices then
 						Run.backend.scene.maxAnimatedVertices = opts.maxAnimatedVertices
 					end
+					-- platform/render/particles (cl_particles' draw list -> dynamic EditableMeshes under
+					-- XonoticScene.Particles; after render.install, which clears XonoticScene)
+					Run.particles = particlesModule.install({
+						engine = function(n: string): any
+							local okm, m = pcall(engine, n)
+							return if okm then m else nil
+						end,
+						roblox = {
+							workspace = workspace,
+							AssetService = AssetService,
+							Instance = Instance,
+							CFrame = CFrame,
+							Vector3 = Vector3,
+							Vector2 = Vector2,
+							Color3 = Color3,
+							Content = Content,
+							Enum = Enum,
+						},
+						textures = textures,
+						spawn = task.spawn,
+						clock = os.clock,
+						composeAlpha = not (opts and opts.composeAlpha == false),
+					})
+					-- platform/sound (engine/snd_main.luau's backend: the Audio API graph under SoundService.XonoticAudio)
+					local oldaudio = game:GetService("SoundService"):FindFirstChild("XonoticAudio")
+					if oldaudio then
+						oldaudio:Destroy()
+					end
+					Run.sound = soundModule.install(soundModule.robloxEnv(soundinfo, audioAssets, {
+						Instance = Instance,
+						NumberRange = NumberRange,
+						Enum = Enum,
+						game = game,
+					}))
 					-- the 2D backend (platform/render/draw2d.luau): a full-window canvas in a ScreenGui under
 					-- StarterGui (shown in the edit-mode viewport)
 					local StarterGui = game:GetService("StarterGui")
