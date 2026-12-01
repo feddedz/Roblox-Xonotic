@@ -221,4 +221,47 @@ return function(ctx: t.Ctx)
 	local cinv = ci.em.col[ci.cids[1]]
 	t.ok(ctx, cinv.R == 0 and cinv.G == 0 and cinv.B == 0, "PBLEND_INVMOD: black")
 	t.eq(ctx, ci.em.alpha[ci.cids[1]], 0.6, "PBLEND_INVMOD: alpha = max(rgb)")
+	t.ok(ctx, string.find(alog, "particlefont_alpha.jpg", 1, true) ~= nil, "no merged upload: opaque jpg logged")
+
+	-- M1-TEX-ALPHA: with a merged RGBA upload of the particle font (synthetic table) the part shows it, and the
+	-- EditableImage compose fallback is not used even when enabled
+	local R2 = fake.new()
+	R2.AssetService.CreateEditableMesh = function(_self: any): any
+		return richMesh(R2.counts)
+	end
+	local composeCalls = 0
+	R2.AssetService.CreateEditableImageAsync = function(_self: any, _c: any): any
+		composeCalls += 1
+		return nil
+	end
+	local logs2: { string } = {}
+	local backend2 = particles.install({
+		engine = function(name: string): any
+			if name == "cl_particles" then
+				return stubcl
+			elseif name == "client" then
+				return { cl = cl }
+			end
+			return nil
+		end,
+		roblox = R2,
+		textures = { ["particles/particlefont.jpg"] = 123, ["particles/particlefont_alpha.jpg"] = 124 },
+		merged = {
+			ids = { ["particles/particlefont.jpg"] = 999 },
+			hasalpha = { ["particles/particlefont.jpg"] = true },
+		},
+		composeAlpha = true,
+		quadsPerMesh = 4,
+		log = function(s: string)
+			table.insert(logs2, s)
+		end,
+	})
+	backend = backend2
+	frame({ particle(1, 123, 0, { 0.5, 0.5, 0.5, 1 }), particle(2, 999, 0, { 0.5, 0.5, 0.5, 1 }) })
+	local mp = backend2.batches["123|0"].chunks[1].part
+	t.ok(ctx, mp ~= nil and mp.TextureID == "rbxassetid://999", "plain font id -> the merged upload")
+	local mp2 = backend2.batches["999|0"].chunks[1].part
+	t.ok(ctx, mp2 ~= nil and mp2.TextureID == "rbxassetid://999", "a merged id (from skins) is used as is")
+	t.eq(ctx, composeCalls, 0, "merged upload present: no EditableImage compose")
+	t.eq(ctx, string.find(table.concat(logs2, "\n"), "particlefont_alpha", 1, true), nil, "no opaque-font notice")
 end

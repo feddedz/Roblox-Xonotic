@@ -16,6 +16,10 @@
 	  env.imageId(tex) -> "rbxassetid://..." | nil: the uploaded image of an engine texture record (kind "file":
 	                  tex.name is the image file; platform/render/texture_assets.luau maps it; tex.alphaname is the
 	                  <name>_alpha.jpg image.c merges into it, see the DIFF notes);
+	  env.merged      optional: { ids = colour .jpg vpath -> asset id of the merged RGBA upload, hasalpha = ... }
+	                  (platform/render/texture_merged.luau, loaded when env.merged is nil). A "file" texture whose
+	                  alphaname is set (gl_draw.luau accepted the companion) is drawn from ids[tex.name] when present,
+	                  before env.imageId is asked (M1-TEX-ALPHA, Q-016);
 	  env.picsizes    vpath -> { width, height, hasalpha } (game/generated/picsizes, tools/textures/pic_sizes.py);
 	  env.fonts       font file vpath -> face data (game/generated/fonts, tools/fonts/extract_metrics.py);
 	  env.glyphAtlas  optional: map_identifier (ft2.c Font_LoadMap's glyph map name) -> { image = asset id,
@@ -43,7 +47,8 @@
 	  * per-corner colours of DrawQ_SuperPic (not uniform): the first corner's colour is used (QC's drawsubpic
 	    always passes one colour);
 	  * colours above 1 (r_textbrightness, QC rgb > 1): Color3 channels are clamped to 0..1;
-	  * the jpeg <name>_alpha.jpg merge (image.c): only if env.imageId returns a merged upload (task M1-TEX);
+	  * the jpeg <name>_alpha.jpg merge (image.c): only when the merged RGBA image is uploaded (env.merged.ids);
+	    until then the colour jpg is drawn opaque;
 	  * generated textures (gl_draw.c's embedded crosshairs, the generated conchars, Draw_NewPic pixels, lmp
 	    palette pics): no image: nothing drawn (logged);
 	  * r_texture_notexture (missing image): drawn as a flat 50% grey quad instead of the checker texture;
@@ -64,7 +69,31 @@ local function clamp01(v: number): number
 	return if v < 0 then 0 elseif v > 1 then 1 else v
 end
 
+-- the generated merged-image table (platform/render/texture_merged.luau), empty when missing
+local function loadMerged(): any
+	local ok, m = pcall(function(): any
+		return require("./texture_merged")
+	end)
+	return if ok and type(m) == "table" then m else { ids = {}, hasalpha = {} }
+end
+
+--[[
+	The Roblox image of an engine texture record: a jpg whose <name>_alpha.jpg image.c merged (tex.alphaname, set by
+	gl_draw.luau's loadimagepixelsbgra after its size check) uses the merged RGBA upload when there is one;
+	everything else (and a pair not uploaded yet) asks env.imageId.
+]]
+function draw2d.resolveImage(env: any, merged: any, tex: any): string?
+	if tex.kind == "file" and tex.alphaname and merged then
+		local mid = merged.ids[tex.name]
+		if mid then
+			return "rbxassetid://" .. tostring(mid)
+		end
+	end
+	return env.imageId and env.imageId(tex)
+end
+
 function draw2d.new(env: any): any
+	local merged = env.merged or loadMerged()
 	local self: any = {
 		writes = 0,
 		conw = 640,
@@ -239,7 +268,7 @@ function draw2d.new(env: any): any
 		set(obj, "Rotation", rot)
 		local id = nil
 		if tex and tex.kind ~= "notexture" then
-			id = env.imageId and env.imageId(tex)
+			id = draw2d.resolveImage(env, merged, tex)
 			if not id then
 				log(
 					"noimg:" .. tostring(tex.name),

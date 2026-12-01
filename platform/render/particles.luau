@@ -31,8 +31,11 @@
 	  PBLEND_INVMOD (C: GL_ZERO, GL_ONE_MINUS_SRC_COLOR = darken by rgb): colour black, alpha max(rgb) -- darkens
 	    without the per-channel tint.
 	Texture: particles/particlefont.tga is the release's particlefont.jpg + particlefont_alpha.jpg (separate
-	uploads). With composeAlpha the two images are loaded as EditableImages and the alpha copied into the colour
-	image (MeshPart.TextureContent); otherwise (or when that fails) MeshPart.TextureID shows the jpg without alpha.
+	uploads). Preferred: the merged RGBA upload of the pair (env.merged, default platform/render/texture_merged.luau:
+	ids[colour vpath], M1-TEX-ALPHA / Q-016), shown through MeshPart.TextureID; a texture that already is a merged id
+	(skins.luau hands those out) is used as is. Fallback while no merged upload exists: with composeAlpha the two
+	images are loaded as EditableImages and the alpha copied into the colour image (MeshPart.TextureContent);
+	otherwise (or when that fails) MeshPart.TextureID shows the jpg without alpha.
 	Mirrors: cl_particles.c R_DrawParticle_TransparentCallback / R_DrawDecal_TransparentCallback (batches, blend
 	modes, GL_CullFace(GL_NONE): DoubleSided), meshqueue.c draw order.
 	Counters (attributes of Workspace.XonoticScene): ParticlesAlive, ParticleQuads, ParticleMeshes, ParticleFrameMs.
@@ -103,6 +106,18 @@ function particles.install(env: any): any
 	local cl_particles = eng("cl_particles")
 	local client = eng("client")
 	local textures: { [string]: number } = env.textures or {}
+	local merged: any = env.merged
+	if not merged then
+		local ok, m = pcall(function(): any
+			return require("./texture_merged")
+		end)
+		merged = if ok and type(m) == "table" then m else { ids = {}, hasalpha = {} }
+	end
+	-- merged ids (a texture that already is one needs nothing)
+	local mergedIds: { [number]: boolean } = {}
+	for _, id in merged.ids do
+		mergedIds[id] = true
+	end
 
 	local root: any = nil
 	local folder: any = nil
@@ -180,14 +195,21 @@ function particles.install(env: any): any
 			return img
 		end
 		local tid = ""
+		local mid: number? = nil
 		if type(texture) == "number" then
-			tid = "rbxassetid://" .. tostring(texture)
+			if mergedIds[texture] then
+				mid = texture
+			else
+				local vp = vpathOf(texture)
+				mid = if vp then merged.ids[vp] else nil
+			end
+			tid = "rbxassetid://" .. tostring(mid or texture)
 		else
 			notported("generated particle textures (" .. tostring(texture) .. "): drawn untextured")
 		end
 		img = { content = nil, textureid = tid, parts = {} }
 		images[texture] = img
-		if type(texture) == "number" then
+		if type(texture) == "number" and not mid then
 			if env.composeAlpha then
 				composeAlpha(texture, img)
 			else

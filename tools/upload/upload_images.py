@@ -3,6 +3,10 @@
 ships only .jpg, which Open Cloud accepts as is; nothing re-encoded or resized).
 
   python3 tools/upload/upload_images.py --user-id <id> [--jobs 8] [--limit N] [--type Image|Decal]
+  python3 tools/upload/upload_images.py --user-id 0 --set alpha-merge --batch 100 --dry-run [--roles base]
+      -> the merged RGBA PNGs of tools/textures/merge_alpha.py (assets/manifest/alpha-merge.tsv): prints count,
+         bytes and the batches; --dry-run touches no network and writes nothing. Without --dry-run it runs the
+         same gated batches as the texture set (owner's yes after the review sheet first: Q-016).
 
 Unique by sha256 (pk3 symlinks and duplicates share one asset). Resumable: results are appended to
 assets/manifest/roblox-images.tsv as each upload finishes; done sha256s are skipped on the next run.
@@ -44,9 +48,45 @@ def upload(path, vpath, sha, user, atype):
     return str(r.get("assetId", "")), opid, "ok", json.dumps(r.get("moderationResult", {}))
 
 
-def main():
+MERGED = ROOT / "work/textures/merged"
+ALPHA_MANIFEST = ROOT / "assets/manifest/alpha-merge.tsv"
+
+
+def alpha_merge_todo(done, manifest=None, roles="all"):
+    """--set alpha-merge (M1-TEX-ALPHA, Q-016): the merged RGBA PNGs of tools/textures/merge_alpha.py that
+    assets/manifest/alpha-merge.tsv marks upload = yes (non-trivial alpha, one per identical PNG, both sources in the
+    owner's review indexes). Same row shape as the texture set: (vpath, key sha256, file, tier). The review rules of
+    the normal set apply through the sources: a row whose review is not "reviewed" or whose source asset was
+    Rejected is refused here even if the manifest says yes; the tier is the stricter tier of the two sources."""
+    manifest = manifest or ALPHA_MANIFEST
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    cols = lines[0].lstrip("# ").split("   ")[0].split("\t")
+    want = None if roles == "all" else set(roles.split(","))
+    todo, refused, seen = [], [], set()
+    for l in lines[1:]:
+        if not l or l.startswith("#"):
+            continue
+        r = dict(zip(cols, l.split("\t")))
+        if r["upload"] != "yes" or (want is not None and r["role"] not in want):
+            continue
+        if r["review"] != "reviewed" or "Rejected" in r["roblox_state"]:
+            refused.append((r["base"], r["review"], r["roblox_state"]))
+            continue
+        key = r["merged_sha256"]
+        if key in done or key in seen:
+            continue
+        seen.add(key)
+        v = r["colour_vpath"][:-4] + ".png"
+        todo.append((v, key, MERGED / v, r["tier"], r["role"]))
+    return todo, refused
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--user-id", required=True)
+    ap.add_argument("--set", default="textures", choices=("textures", "alpha-merge"),
+                    help="textures = upload-ready.tsv (default); alpha-merge = merged RGBA PNGs (alpha-merge.tsv)")
+    ap.add_argument("--roles", default="all", help="--set alpha-merge only: comma list of roles (base,norm,gloss,...)")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--type", default="Image")
@@ -54,7 +94,7 @@ def main():
     ap.add_argument("--batch", type=int, default=300, help="upload N, then wait until Roblox moderated all of them")
     ap.add_argument("--max-batches", type=int, default=1000)
     ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, upload nothing")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     done, probe = set(), ""
     if IDS.exists():
         for l in IDS.read_text().splitlines():
@@ -62,8 +102,45 @@ def main():
             if not l.startswith("#") and len(c) > 4 and c[4] == "ok":
                 done.add(c[0])
                 probe = c[2]
-    else:
+    elif not a.dry_run:
         IDS.write_text("# sha256\tvpath\tasset_id\toperation\tstatus\tdetail\n")
+    if a.set == "alpha-merge":
+        todo, refused = alpha_merge_todo(done, roles=a.roles)
+        for base, rev, st in refused:
+            print(f"  REFUSED (source review): {base} ({rev}, {st})")
+        if a.tier != "all":
+            todo = [x for x in todo if x[3] == a.tier]
+        if a.limit:
+            todo = todo[: a.limit]
+        missing = [str(p) for _, _, p, _, _ in todo if not p.exists()]
+        if missing:
+            sys.exit(f"{len(missing)} merged PNGs missing (run tools/textures/merge_alpha.py), e.g. {missing[0]}")
+        size = sum(p.stat().st_size for _, _, p, _, _ in todo)
+        nb = (len(todo) + a.batch - 1) // a.batch
+        roles = {}
+        for x in todo:
+            roles[x[4]] = roles.get(x[4], 0) + 1
+        print(f"alpha-merge: {len(done)} done, {len(todo)} to upload, {size} bytes ({size / 1e6:.1f} MB), "
+              f"{nb} batches of {a.batch}; roles {roles}", flush=True)
+        if a.dry_run:
+            for b in range(nb):
+                chunk = todo[b * a.batch:(b + 1) * a.batch]
+                print(f"  batch {b + 1}: {len(chunk)} files, {sum(p.stat().st_size for _, _, p, _, _ in chunk)} bytes, "
+                      f"{chunk[0][0]} .. {chunk[-1][0]}")
+            print("dry run: nothing uploaded, no network")
+            return
+        todo = [(v, key, p) for v, key, p, _, _ in todo]
+    else:
+        todo = texture_todo(done, a)
+        print(f"{len(done)} done, {len(todo)} to upload", flush=True)
+        if a.dry_run:
+            for v, key, p in todo[:20]:
+                print(f"  would upload {v} ({p.relative_to(ROOT)})")
+            return
+    upload_all(todo, probe, a)
+
+
+def texture_todo(done, a):
     # Reviewed set (tools/upload/build_ready.py): key = sha256 of the file actually uploaded, so a fixed
     # version of an already-uploaded original is uploaded as a new asset; originals keep their old key.
     todo, seen = [], set()
@@ -86,11 +163,10 @@ def main():
         todo = [x for x in todo if tiers.get(x[0]) == a.tier]
     if a.limit:
         todo = todo[: a.limit]
-    print(f"{len(done)} done, {len(todo)} to upload", flush=True)
-    if a.dry_run:
-        for v, key, p in todo[:20]:
-            print(f"  would upload {v} ({p.relative_to(ROOT)})")
-        return
+    return todo
+
+
+def upload_all(todo, probe, a):
     if probe:  # key check on an asset we own: a missing/blocked key stops here, not after a batch of error rows
         try:
             U.request("GET", f"{U.API}/assets/{probe}?readMask=moderationResult")
