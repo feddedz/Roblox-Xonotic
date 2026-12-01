@@ -182,6 +182,29 @@ return function(ctx: t.Ctx)
 	render.backend.VID_Finish()
 	t.eq(ctx, r.counts().fill, 0, "a frame without DrawQ_Finish: VID_Finish hides the last frame's primitives")
 
+	-- M1-TEX-ALPHA: a jpg whose _alpha.jpg gl_draw merged uses the merged RGBA upload (synthetic table)
+	local merged = { ids = { ["gfx/m.jpg"] = 777 }, hasalpha = { ["gfx/m.jpg"] = true } }
+	local mt = { kind = "file", name = "gfx/m.jpg", alphaname = "gfx/m_alpha.jpg", width = 8, height = 8 }
+	t.eq(ctx, draw2d.resolveImage(env, merged, mt), "rbxassetid://777", "merged id for an accepted pair")
+	local noalpha = { kind = "file", name = "gfx/m.jpg", width = 8, height = 8 }
+	t.eq(ctx, draw2d.resolveImage(env, merged, noalpha), "rbxassetid://gfx/m.jpg", "no alphaname: plain image")
+	local other = { kind = "file", name = "gfx/n.jpg", alphaname = "gfx/n_alpha.jpg", width = 8, height = 8 }
+	t.eq(ctx, draw2d.resolveImage(env, merged, other), "rbxassetid://gfx/n.jpg", "pair not uploaded: plain image")
+	t.eq(
+		ctx,
+		draw2d.resolveImage(env, { ids = {}, hasalpha = {} }, mt),
+		"rbxassetid://gfx/m.jpg",
+		"empty table: unchanged"
+	)
+	-- through EmitPic of a renderer built with env.merged
+	env.merged = merged
+	local r2 = draw2d.install(env)
+	r2.backend.Setup2D(800, 600)
+	-- stylua: ignore
+	r2.backend.EmitPic(mt, 0, 0, 8, 8, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0)
+	t.eq(ctx, r2.pools.image.items[1].Image, "rbxassetid://777", "EmitPic draws the merged upload")
+	r2.backend.Finish()
+
 	gl_draw.backend = saved
 	render.vid.width, render.vid.height = savedw, savedh
 	gl_draw.vid = savedvid

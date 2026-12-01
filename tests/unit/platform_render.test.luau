@@ -112,6 +112,37 @@ local function testSkins(ctx: t.Ctx)
 	t.eq(ctx, #np, 0, "nothing logged as not ported")
 	local miss = skins.LoadMissing(st)
 	t.ok(ctx, miss.missing and miss.base == nil and miss.basename == "missing", "LoadMissing")
+	t.ok(ctx, s2.base == 6 and not s2.merged, "no merged upload: the plain jpg id")
+	-- M1-TEX-ALPHA: synthetic texture_merged table (merged RGBA ids + hasalpha of the merged pixels)
+	local mtex = {
+		["models/m/a.jpg"] = 21,
+		["models/m/a_alpha.jpg"] = 22,
+		["models/m/b.jpg"] = 23,
+		["models/m/b_alpha.jpg"] = 24,
+		["models/m/c.jpg"] = 25,
+		["models/m/c_alpha.jpg"] = 26,
+	}
+	local merged = {
+		ids = { ["models/m/a.jpg"] = 900 },
+		hasalpha = { ["models/m/a.jpg"] = true, ["models/m/b.jpg"] = true, ["models/m/c.jpg"] = false },
+	}
+	local ms = skins.new(mtex, function(_w: string) end, merged)
+	local ma = skins.LoadExternal(ms, "models/m/a", 1, false) :: any
+	t.ok(ctx, ma.base == 900 and ma.merged and ma.hasalpha and ma.vpath == "models/m/a.jpg", "merged id preferred")
+	t.eq(ctx, (skins.textureImage(ms, { currentskinframe = ma }, 0)), 900, "textureImage gives the merged id")
+	local mb = skins.LoadExternal(ms, "models/m/b", 1, false) :: any
+	t.ok(ctx, mb.base == 23 and not mb.merged and mb.hasalpha, "not uploaded yet: plain id, hasalpha from the table")
+	local mc = skins.LoadExternal(ms, "models/m/c", 1, false) :: any
+	t.ok(ctx, mc.base == 25 and not mc.hasalpha, "companion ignored / all 255: hasalpha false")
+	local ms2 = skins.new(mtex, function(_w: string) end, merged)
+	local na = skins.LoadExternal(ms2, "models/m/a", 0, false) :: any
+	t.ok(ctx, na.base == 21 and not na.merged and not na.hasalpha, "no TEXF_ALPHA: C drops alpha, plain id")
+	local empty = skins.new(mtex, function(_w: string) end, { ids = {}, hasalpha = {} })
+	local ea = skins.LoadExternal(empty, "models/m/c", 1, false) :: any
+	t.ok(ctx, ea.base == 25 and ea.hasalpha, "empty table: old behaviour (companion exists -> hasalpha)")
+	local gen = skins.loadMerged()
+	t.ok(ctx, type(gen.ids) == "table" and type(gen.hasalpha) == "table", "generated texture_merged loads")
+	t.eq(ctx, gen.hasalpha["particles/particlefont.jpg"], true, "generated table: particle font has alpha")
 	-- animated material pass: LoopingFrameNumberFromDouble(shadertime * framerate, numframes)
 	local f1, f2 = { base = 11, basename = "a" }, { base = 12, basename = "b" }
 	local anim = { materialshaderpass = { numframes = 2, framerate = 2, skinframes = { f1, f2 } } }

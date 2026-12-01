@@ -38,6 +38,41 @@ class AssetIndex(unittest.TestCase):
         main = A.LUA.read_text(encoding="utf-8")
         self.assertEqual(main.count("add(require("), len(parts))
 
+    def test_merged_table_is_current(self):
+        # platform/render/texture_merged.luau = alpha-merge.tsv + upload log (M1-TEX-ALPHA)
+        up = {c[0]: c[2] for c in A.rows("roblox-images.tsv") if len(c) > 4 and c[4] == "ok"}
+        ids, hasalpha = A.merged_index(A.merge_rows(), up)
+        got_ids, got_alpha = {}, {}
+        parts = sorted(A.MERGED_LUA.parent.glob("texture_merged_*.luau"))
+        for p in parts:
+            text = p.read_text(encoding="utf-8")
+            self.assertLess(len(text), 190_000, p.name)  # G-024
+            i, h = text.split("\thasalpha = {")
+            got_ids.update(re.findall(r'\["([^"]+)"\] = (\d+),', i))
+            got_alpha.update((k, v == "true") for k, v in re.findall(r'\["([^"]+)"\] = (true|false),', h))
+        self.assertEqual(got_ids, ids)
+        self.assertEqual(got_alpha, hasalpha)
+        self.assertEqual(A.MERGED_LUA.read_text(encoding="utf-8").count("add(require("), len(parts))
+
+
+class MergedIndex(unittest.TestCase):
+    """The merged-id lookup on a synthetic table (no uploads exist yet)."""
+
+    def test_synthetic(self):
+        rows = [
+            {"colour_vpath": "gfx/a.jpg", "status": "merged", "merged_sha256": "s1"},
+            {"colour_vpath": "gfx/a2.jpg", "status": "merged", "merged_sha256": "s1"},  # dedupe: same PNG, same id
+            {"colour_vpath": "gfx/b.jpg", "status": "merged", "merged_sha256": "s2"},  # not uploaded yet
+            {"colour_vpath": "gfx/c.jpg", "status": "trivial", "merged_sha256": ""},
+            {"colour_vpath": "gfx/d.jpg", "status": "size-mismatch", "merged_sha256": ""},
+            {"colour_vpath": "gfx/e.jpg", "status": "no-base", "merged_sha256": ""},
+        ]
+        ids, hasalpha = A.merged_index(rows, {"s1": "123"})
+        self.assertEqual(ids, {"gfx/a.jpg": "123", "gfx/a2.jpg": "123"})
+        self.assertEqual(hasalpha, {"gfx/a.jpg": True, "gfx/a2.jpg": True, "gfx/b.jpg": True, "gfx/c.jpg": False,
+                                    "gfx/d.jpg": False})
+        self.assertEqual(A.merged_index([], {"s1": "1"}), ({}, {}))  # no manifest: empty tables
+
 
 if __name__ == "__main__":
     unittest.main()

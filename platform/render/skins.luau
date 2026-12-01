@@ -15,10 +15,20 @@
 	passes: LoopingFrameNumberFromDouble of mathlib.c), model_shared.c Mod_LoadTextureFromQ3Shader (the material
 	layer choice, for textures loaded on a dedicated host that have no skin frames).
 
+	JPEG + "<name>_alpha.jpg" (image.c merges the companion's blue channel into the alpha channel; M1-TEX-ALPHA,
+	Q-016): platform/render/texture_merged.luau (tools/upload/asset_index.py from assets/manifest/alpha-merge.tsv)
+	gives, per colour .jpg vpath, hasalpha = what C's alpha scan finds after the merge (false when the companion is
+	all 255 or image.c ignores it: size mismatch) and ids = the merged RGBA upload. With TEXF_ALPHA the frame's base
+	is the merged id when one exists (sf.merged = true), else the plain .jpg (opaque on Roblox); without TEXF_ALPHA
+	C drops the alpha (non-alpha texture format), so the plain id is used. skins.new's third argument replaces the
+	table (tests); without it the generated module is loaded.
+
 	Gaps (also in init.luau):
-	  * hasalpha needs the pixels (C scans the alpha channel): unknown here, so it is false, except a .jpg with a
-	    "<name>_alpha.jpg" companion (C copies the companion into the alpha channel). The Roblox upload of such a
-	    .jpg has no alpha either (the companion is a separate image): alpha JPEG textures show opaque.
+	  * hasalpha needs the pixels (C scans the alpha channel): unknown here for anything but the jpg + _alpha pairs
+	    above (a pair missing from texture_merged: true when the companion exists, the old approximation). Every
+	    texture of the -high release is a .jpg, so no TGA / PNG alpha is involved.
+	  * the merged id is used for the base image only; _norm / _gloss / ... companions with their own _alpha.jpg
+	    (height / gloss alpha) keep the plain ids (those layers are not drawn yet).
 	  * DDS files (r_texture_dds_load 0 in the release config: not tried, as C with that setting).
 	  * R_SkinFrame_LoadInternal* (images built from model-embedded pixels: MDL skins, SPR frames): no runtime
 	    upload exists; they log NOT YET PORTED and give no skin frame (C then uses LoadMissing).
@@ -44,6 +54,7 @@ export type SkinFrame = {
 	vpath: string?,
 	textureflags: number,
 	hasalpha: boolean,
+	merged: boolean, -- base is the merged RGBA upload of a jpg + _alpha.jpg pair
 	missing: boolean,
 	loadsequence: number,
 	nmap: Image?,
@@ -54,8 +65,12 @@ export type SkinFrame = {
 	reflect: Image?,
 }
 
+-- platform/render/texture_merged.luau
+export type Merged = { ids: { [string]: number }, hasalpha: { [string]: boolean } }
+
 export type State = {
 	textures: { [string]: number },
+	merged: Merged,
 	frames: { [string]: SkinFrame }, -- by basename (R_SkinFrame_Find's hash)
 	order: { SkinFrame }, -- creation order (FindNextByName walks it)
 	missingframe: SkinFrame?,
@@ -70,9 +85,22 @@ export type State = {
 	notported: (string) -> (),
 }
 
-function skins.new(textures: { [string]: number }, notported: (string) -> ()): State
+-- the generated merged-image table (empty tables when the module is missing)
+local defaultMerged: Merged? = nil
+function skins.loadMerged(): Merged
+	if not defaultMerged then
+		local ok, m = pcall(function(): any
+			return require("./texture_merged")
+		end)
+		defaultMerged = if ok and type(m) == "table" then m :: any else { ids = {}, hasalpha = {} }
+	end
+	return defaultMerged :: Merged
+end
+
+function skins.new(textures: { [string]: number }, notported: (string) -> (), merged: Merged?): State
 	return {
 		textures = textures,
+		merged = merged or skins.loadMerged(),
 		frames = {},
 		order = {},
 		missingframe = nil,
@@ -181,6 +209,7 @@ local function find(st: State, name: string, textureflags: number, add: boolean)
 			vpath = nil,
 			textureflags = textureflags,
 			hasalpha = false,
+			merged = false,
 			missing = false,
 			loadsequence = 0,
 		}
@@ -213,10 +242,23 @@ function skins.LoadExternal(st: State, name: string, textureflags: number, _comp
 	sf.vpath = base.vpath
 	-- jpeg can't do alpha: C loads "<name>_alpha.jpg" into the alpha channel (loadimagepixelsbgra)
 	sf.hasalpha = false
+	sf.merged = false
 	if string.sub(base.vpath, -4) == ".jpg" then
-		local alpha = string.sub(base.vpath, 1, -5) .. "_alpha.jpg"
-		if st.textures[alpha] and band(textureflags, 1) ~= 0 then -- TEXF_ALPHA
-			sf.hasalpha = true
+		local texfalpha = band(textureflags, 1) ~= 0 -- TEXF_ALPHA
+		local known = st.merged.hasalpha[base.vpath]
+		if known ~= nil then
+			-- the alpha scan of R_SkinFrame_LoadExternal on the merged pixels (texture_merged.luau)
+			sf.hasalpha = known and texfalpha
+		else
+			local alpha = string.sub(base.vpath, 1, -5) .. "_alpha.jpg"
+			if st.textures[alpha] and texfalpha then
+				sf.hasalpha = true
+			end
+		end
+		local mid = if texfalpha then st.merged.ids[base.vpath] else nil
+		if mid then
+			sf.base = mid
+			sf.merged = true
 		end
 	end
 	local b = sf.basename
@@ -239,6 +281,7 @@ function skins.LoadMissing(st: State): SkinFrame
 	local sf = find(st, "missing", 0, true) :: SkinFrame
 	sf.base = nil
 	sf.hasalpha = false
+	sf.merged = false
 	sf.missing = true
 	st.missingframe = sf
 	return sf

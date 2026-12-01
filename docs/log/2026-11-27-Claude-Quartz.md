@@ -498,3 +498,34 @@ tests/integration/cl_signon.test.luau.
   lightning beam drawing (Mod_Mesh_*), fog on particles, generated particle textures, sRGB conversions.
 - To check in Studio: whether vertex alpha and colour x texture render on a MeshPart at all.
 - Not checked against C: cl_particles / r_explosion / r_lightning (unit tests with hand-derived values).
+---
+
+# Part 11 — M1-TEX-ALPHA (2026-12-01), prepared only: nothing uploaded
+
+## Done (Helper H)
+- image.c's rule, mirrored: the `_alpha` companion is tried only when the loaded file is a JPEG; alpha =
+  byte 0 of the decoded BGRA pixel (blue); a companion that fails to decode or differs in size leaves the
+  image opaque. The -high VFS has only .jpg textures (13,676), so no companion is shadowed.
+- **tools/textures/merge_alpha.py** → work/textures/merged/*.png (3,681 lossless PNGs) + tracked
+  assets/manifest/alpha-merge.tsv. Sources are the approved upload-ready bytes (sha256 checked); 56 pairs
+  include a Roblox-safe replaced half (13 with only one half replaced, flagged). 692 pairs duplicate another
+  merged image. To upload: 2,989 files, 766.5 MB; by role: base 1,478 (179 MB), norm 1,358, gloss 84, glow 63,
+  reflect 3, shirt 2, pants 1. The renderer draws only the base layer today.
+- Decoder: Pillow 12.3.0 with libjpeg-turbo 3.1.4.1 at libjpeg defaults; 0 differing bytes against Windows
+  GDI+ on 8 files incl. the particle font. Not verifiable against the exact libjpeg Xonotic ships.
+- **Review sheets:** tools/textures/merge_review.py → work/textures/merge_review/p001..p094.jpg + index.html
+  (before | alpha | after on a checkerboard; flags R / H / L).
+- **Upload side, not run:** `python tools/upload/upload_images.py --user-id 0 --set alpha-merge [--roles base]
+  --batch 100 --dry-run` (no network). Rows are refused when a source is unreviewed or Rejected.
+- **Runtime:** asset_index.py also writes platform/render/texture_merged.luau (`ids` empty, `hasalpha` from
+  the files); skins.luau / draw2d.luau / particles.luau prefer a merged id when one exists. The five
+  texture_assets*.luau files are byte-identical.
+
+## Problems / left open
+- 45 merged images are over 1024 px (30 at 2048x2048 incl. particles/particlefont): Q-002 (does Roblox
+  downscale?) decides between single uploads (as the 248 originals over 1024 px) and tiling (plan: 158 tiles).
+- gfx/menu/luminos/background_ingame: colour 1x1, alpha 4x4 after the content_fix4 replacement → C would
+  reject the pair; real Xonotic merges the 1x1 originals. Needs a 4x4 merged image by decision.
+- assets/manifest/texture-assets.tsv's state column is stale for 53 rows (asset_index.py --write would
+  refresh it): separate commit.
+- run_unattended.ps1 / .sh need a `--set` passthrough before the gated run.
