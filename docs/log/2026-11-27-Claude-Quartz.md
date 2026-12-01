@@ -529,3 +529,17 @@ tests/integration/cl_signon.test.luau.
 - assets/manifest/texture-assets.tsv's state column is stale for 53 rows (asset_index.py --write would
   refresh it): separate commit.
 - run_unattended.ps1 / .sh need a `--set` passthrough before the gated run.
+## Review of the merged images (2026-12-01, the owner asked us to review)
+- Reviewer helper viewed all 94 pages (2,989 tiles; duplicates share a tile): 2,987 ok, 0 hold, 2 fix-needed.
+  Record: assets/manifest/alpha-merge-review.tsv (all 43 R / H rows + the 2 flagged), notes and zoom crops in
+  work/textures/merge_review/.
+- All 43 replaced-source images (35 R, 8 H) are clear of the reason they were replaced (blood splats → grey
+  blobs, 'PILLS', 'CP', URL text, sun-cross lenses, pentagram ...): checked against the fix lists.
+- **Fix-needed:** gfx/hud/luma/dom_icon_yellow and -highlighted (ring + equal-armed cross: the motif DIFF-010
+  turned 45 degrees in the luminos / old skins; luma was missed and its halves are live). Q-017.
+- Closest call left ok: gfx/menu/wickedx/background_ingame (#895): two tiny engraved pseudo-text lines,
+  unreadable enlarged, identical to the approved live colour half.
+- Technical: 9 merged images are fully transparent because their source mask is all black (#26, #36, #358,
+  #512, #605, #773, #941, #1367, #2404); textures/terrain01x/ground/goopit_norm's colour half is a moss
+  picture, not a normal map (source data oddity).
+- Uploader gate added: `merged_review_held()`; a held image's identical duplicates are held too.

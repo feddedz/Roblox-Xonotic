@@ -65,6 +65,20 @@ class DryRun(unittest.TestCase):
         self.assertEqual(todo[0][2], UI.MERGED / "gfx/a.png")
         self.assertEqual(sorted(r[0] for r in refused), ["gfx/e", "gfx/f"])  # source review rules inherited
 
+    def test_merged_review_gate(self):
+        # the review of the merged image itself: anything not "ok" is refused, whatever its sources say
+        todo, refused = UI.alpha_merge_todo({"done1"}, self.manifest, merged_review={"gfx/a": "fix-needed"})
+        self.assertEqual([t[0] for t in todo], ["gfx/b.png"])  # gfx/c is the same PNG as the held gfx/a: held too
+        self.assertIn("gfx/a", [r[0] for r in refused])
+        self.assertIn("gfx/c", [r[0] for r in refused])
+        self.assertTrue(all(r[1] == "merged image: fix-needed" for r in refused if r[0] in ("gfx/a", "gfx/c")))
+        review = Path(self.tmp.name) / "alpha-merge-review.tsv"
+        review.write_text("# n\tpage\ttile\tvpath\tflags\tverdict\n1\tp001\t1\tgfx/a\t-\tok\n2\tp001\t2\tgfx/b\tR\thold\n",
+                          encoding="utf-8")
+        self.assertEqual(UI.merged_review_held(review), {"gfx/b": "hold"})
+        with self.assertRaises(SystemExit):  # no review file: nothing may be uploaded
+            UI.merged_review_held(Path(self.tmp.name) / "missing.tsv")
+
     def test_dry_run_prints_plan(self):
         before = self.ids.read_text(encoding="utf-8")
         out = self.run_main("--batch", "1")
