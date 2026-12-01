@@ -408,7 +408,7 @@ def main(argv=None):
         "return {",
     ]
     for vpath, name in mods:
-        init.append(f'\t["{vpath}"] = require("./{name}"),')
+        init.append(f'\t["{vpath}"] = require("@self/{name}"),')
     init.append("}")
     (out / "init.luau").write_text("\n".join(init) + "\n", encoding="utf-8")
     (out / "metrics.json").write_text(json.dumps(js, indent=0, sort_keys=True), encoding="utf-8")
