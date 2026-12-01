@@ -439,6 +439,11 @@ function client.CL_ClearStruct(cl: any)
 	cl.num_particles = 0
 	cl.num_decals = 0
 	cl.num_showlmps = 0 -- L1365
+	cl.particles_updatetime = 0 -- L1367 (double)
+	cl.decals_updatetime = 0 -- L1368 (double)
+	cl.free_particle = 0 -- L1369
+	cl.free_decal = 0 -- L1370
+	cl.decalsequence = 0 -- L1330 (unsigned int)
 	cl.loadmodel_current = 0 -- L1373
 	cl.downloadmodel_current = 0
 	cl.loadmodel_total = 0

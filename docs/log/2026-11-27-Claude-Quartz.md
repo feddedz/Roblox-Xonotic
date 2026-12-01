@@ -468,3 +468,33 @@ tests/integration/cl_signon.test.luau.
   `sound.install(sound.robloxEnv(soundinfo, audio_assets, {...}))` and the Rojo projects must map
   game/generated/soundinfo.
 - Not checked against C: snd_main / cd_shared (unit + match tests; expected volumes derived by hand).
+---
+
+# Part 10 — M5-PARTICLES (2026-12-01)
+
+## Done (Helper G)
+- **engine/cl_particles.luau:** all of cl_particles.c in C order: particle types, the effectinfo.txt parser
+  (745 effect blocks, 256 names after the 36 standard ones), CL_NewParticle, every EFFECT_* fallback branch,
+  the effectinfo path (trails, counts, jitter, dlights → CL_AllocLightFlash), old decals, R_DrawParticles (the
+  whole simulation: gravity, friction by contents, bounce and impact traces, fades), and the per-particle
+  geometry of the draw callback as `ParticleQuad(p, out)` / `DecalQuad(d, out)` (5 orientations, 3 blend
+  modes), the particle font layout and particles/particlefont.txt, meshqueue.c's transparent ordering.
+  Random-argument evaluation order follows GCC x86-64 (right to left), as the release build.
+- **engine/r_explosion.luau** (all of r_explosion.c + fractalnoisequick), **engine/r_lightning.luau** (beam
+  geometry of CL_Beam_AddPolygons), **model_brush:** Mod_Q1BSP_PointInLeaf (sound PVS occlusion now works).
+- R_DrawParticles runs in render.R_RenderView right after the backend drew world + models, in the order of
+  gl_rmain.c L7364-7426 (decals, particles, explosions, then the sorted transparent list → backend.DrawFrame).
+- **platform/render/particles.luau** (G-066): quads batched per (texture image, blend mode) in dynamic
+  EditableMeshes of 4,096 quads, rewritten each frame with batch setters. Client view harness installs
+  particles AND sound; studio-clientview.project.json maps platform/sound and game/generated/soundinfo.
+- cl_play_input run: shotgun_impact x44, shotgun_muzzleflash x2, sparks x12, tr_bullet_weak x34,
+  spawn_point_neutral x943; 722 particles alive at peak, 44 decal requests. Client-view driver (Lune, fake
+  Roblox): boot 67 s, 37 particle quads per frame, 34 sound voices at peak, heap ~1.4 GB. Place 106.5 MB.
+
+## Problems / left open
+- **Particle font alpha (Q-016):** particlefont.jpg's alpha is a separate _alpha.jpg upload; without a merged
+  RGBA image every particle is an opaque square. Additive and inverse-modulate blending do not exist on Roblox.
+- NOT YET PORTED: R_DecalSystem_SplatEntities (the new decal system, Xonotic's default), explosion shell and
+  lightning beam drawing (Mod_Mesh_*), fog on particles, generated particle textures, sRGB conversions.
+- To check in Studio: whether vertex alpha and colour x texture render on a MeshPart at all.
+- Not checked against C: cl_particles / r_explosion / r_lightning (unit tests with hand-derived values).

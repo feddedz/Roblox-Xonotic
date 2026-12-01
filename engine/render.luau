@@ -1206,9 +1206,11 @@ end
 function render.Render_Init()
 	notPorted("gl_backend_init / R_Textures_Init (Render_Init, render backend)")
 	render.GL_Main_Init()
-	notPorted(
-		"Font_Init / GL_Draw_Init / R_Shadow_Init / R_Sky_Init / GL_Surf_Init / Sbar_Init / R_Particles_Init / R_Explosion_Init / R_LightningBeams_Init / Mod_RenderInit (Render_Init)"
-	)
+	notPorted("Font_Init / GL_Draw_Init / R_Shadow_Init / R_Sky_Init / GL_Surf_Init / Sbar_Init (Render_Init)")
+	lazy("cl_particles").R_Particles_Init()
+	lazy("r_explosion").R_Explosion_Init()
+	lazy("r_lightning").R_LightningBeams_Init()
+	notPorted("Mod_RenderInit (Render_Init)")
 end
 
 --[[
@@ -2120,10 +2122,13 @@ function render.gl_main_newmap()
 	backend("R_NewMap", cl.worldmodel)
 end
 
--- r_modules.c R_Modules_NewMap: the newmap functions of the ported modules (Palette_NewMap is empty,
--- gl_main_newmap); engine/cl_parse.luau reaches it through cl_parse.hooks.R_Modules_NewMap
+-- r_modules.c R_Modules_NewMap: the newmap functions of the ported modules in R_RegisterModule order (gl_main_newmap,
+-- Palette_NewMap is empty, r_part_newmap, r_explosion_newmap; r_lightningbeams_newmap only marks skin frames);
+-- engine/cl_parse.luau reaches it through cl_parse.hooks.R_Modules_NewMap
 function render.R_Modules_NewMap()
 	render.gl_main_newmap()
+	lazy("cl_particles").r_part_newmap()
+	lazy("r_explosion").r_explosion_newmap()
 end
 
 -- port: gl_rmain.c R_RenderView_UpdateViewVectors L5696-5705 @xonotic-v0.8.6
@@ -2274,6 +2279,9 @@ function render.R_RenderView()
 	-- R_Shadow_UpdateWorldLightSelection .. R_ClearScreen (when view.clear / fog / fbo) .. R_View_Update ..
 	-- R_RenderScene .. R_BlendView: the backend draws the view
 	backend("R_RenderView", r_refdef)
+	-- gl_rmain.c R_RenderScene L7364-7386 / L7421-7426 after R_DrawModels: decals, particles, explosions and their
+	-- transparent mesh queue (engine/cl_particles.luau; its backend draws them)
+	lazy("cl_particles").R_RenderScene_Transparent()
 	r_refdef.view.clear = true
 	r_refdef.view.showdebug = true
 

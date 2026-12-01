@@ -6,8 +6,9 @@
 --                                                                    reading every file of the list once)
 -- Boots inside a Lune task with env.yield = task.wait (as on Roblox) and env.measure on: prints the longest
 -- stretches between two possible yield points. Both backends run on a fake Roblox (tests/_lib/fakeroblox.luau):
--- platform/render (3D: entities by mode, meshes, animated vertices, backend time) and platform/render/draw2d (2D
--- primitives and GUI property writes per frame). Also records how each file is used: read through FS_LoadFile
+-- platform/render (3D: entities by mode, meshes, animated vertices, backend time), platform/render/draw2d (2D
+-- primitives and GUI property writes per frame), platform/render/particles (quads / meshes per frame) and
+-- platform/sound (a recording fake env: voices started). Also records how each file is used: read through FS_LoadFile
 -- (bytes used) or only probed (FS_FileExists / FS_WhichPack), how often, and the Luau heap (gcinfo) at the end of
 -- the boot and after the frames.
 -- Writes (unless --packed or --nolist): work/studio/clientmatch_files.txt (every vpath the provider returned
@@ -20,6 +21,8 @@ local ClientMatch = require("./clientview/ClientMatch")
 local fake = require("../../tests/_lib/fakeroblox")
 local render = require("../../platform/render")
 local draw2d = require("../../platform/render/draw2d")
+local particlesBackend = require("../../platform/render/particles")
+local sound = require("../../platform/sound")
 
 local cache: { [string]: any } = {}
 local function engine(name: string): any
@@ -142,9 +145,22 @@ engine("prvm_cmds").time = function(): number
 end
 
 local R = fake.new()
+-- (the shared fake EditableMesh has no SetColorAlpha: platform/render/particles sets vertex colour alphas)
+do
+	local create = R.AssetService.CreateEditableMesh
+	R.AssetService.CreateEditableMesh = function(self: any): any
+		local m = create(self)
+		if m and m.SetColorAlpha == nil then
+			m.SetColorAlpha = function(_m: any, _id: number, _a: number) end
+		end
+		return m
+	end
+end
 local textures = (require :: any)("../../platform/render/texture_assets")
 local backend: any = nil
 local renderer2d: any = nil
+local particleBackend: any = nil
+local soundBackend: any = nil
 local notported: { string } = {}
 local done, err = false, nil :: any
 local t0 = os.clock()
@@ -178,6 +194,43 @@ task.spawn(function()
 					clock = os.clock,
 					log = function(l: string)
 						table.insert(notported, l)
+					end,
+				})
+				-- platform/render/particles (after platform/render: it clears XonoticScene)
+				particleBackend = particlesBackend.install({
+					engine = function(n: string): any
+						local okm, mm = pcall(eng, n)
+						return if okm then mm else nil
+					end,
+					roblox = R,
+					textures = textures,
+					spawn = function(f: () -> ())
+						f()
+					end,
+					clock = os.clock,
+					log = function(l: string)
+						table.insert(notported, "particles: " .. l)
+					end,
+				})
+				-- platform/sound over a fake Audio API (Instance-like records)
+				local function fakeinst(className: string): any
+					local o: any = { ClassName = className, TimePosition = 0, IsReady = true }
+					function o.Play(_self: any) end
+					function o.Stop(_self: any) end
+					return o
+				end
+				soundBackend = sound.install({
+					soundinfo = (require :: any)("../../game/generated/soundinfo"),
+					assets = require("../../platform/sound/audio_assets") :: any,
+					new = fakeinst,
+					parent = {},
+					now = os.clock,
+					range = function(a: number, b: number): any
+						return { Min = a, Max = b }
+					end,
+					layout = { Mono = "Mono", Stereo = "Stereo" },
+					wire = function(src: any, sp: string, dst: any, dp: string): any
+						return { SourceInstance = src, SourceName = sp, TargetInstance = dst, TargetName = dp }
 					end,
 				})
 				local canvas = R.Instance.new("Frame")
@@ -234,6 +287,7 @@ task.spawn(function()
 		local writes0 = renderer2d.writes
 		local views0 = sc.counters.RenderViews
 		local maxanim, sumanim, maxms, summs, maxents = 0, 0, 0, 0, 0
+		local pquads, pmax, pms, pmsmax = 0, 0, 0, 0
 		local lasttotal = sc.counters.AnimatedVerticesTotal
 		local lastviews = views0
 		local viewsmin, viewsmax = math.huge, 0
@@ -250,7 +304,40 @@ task.spawn(function()
 			local v = c.RenderViews - lastviews
 			lastviews = c.RenderViews
 			viewsmin, viewsmax = math.min(viewsmin, v), math.max(viewsmax, v)
+			local pc = particleBackend.counters
+			pquads += pc.ParticleQuads
+			pmax = math.max(pmax, pc.ParticlesAlive)
+			pms += pc.ParticleFrameMs
+			pmsmax = math.max(pmsmax, pc.ParticleFrameMs)
 		end
+		local pstats = engine("cl_particles").stats
+		local eff: { string } = {}
+		for name, n in pstats.effects do
+			table.insert(eff, name .. " x" .. n)
+		end
+		table.sort(eff)
+		print(
+			string.format(
+				"particles: %.1f quads per frame, peak %d alive (engine peak %d), %d meshes, backend %.2f ms mean / %.2f ms max; %d decal requests; effects: %s",
+				pquads / frames,
+				pmax,
+				pstats.peak,
+				particleBackend.counters.ParticleMeshes,
+				pms / frames,
+				pmsmax,
+				pstats.decalrequests,
+				table.concat(eff, ", ")
+			)
+		)
+		print(
+			string.format(
+				"sound: %d channel starts, %d stops, peak %d active voices, %d without asset",
+				soundBackend.stats.starts,
+				soundBackend.stats.stops,
+				soundBackend.stats.peak,
+				soundBackend.stats.missing
+			)
+		)
 		heapend = heapMB()
 		local c = sc.counters
 		print(

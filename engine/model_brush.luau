@@ -2023,6 +2023,25 @@ local function firstclipnode(model: any): any
 	return model.brush.data_nodes[first + 1]
 end
 
+-- port: model_brush.c Mod_Q1BSP_PointInLeaf L145-159 @xonotic-v0.8.6 (returns the leaf node record: an mleaf_t is
+-- a node without a plane, clusterindex set; nil for a NULL model)
+local function Mod_Q1BSP_PointInLeaf(model: any, p: { number }): any
+	if model == nil then
+		return nil
+	end
+	-- LordHavoc: modified to start at first clip node,
+	-- in other words: first node of the (sub)model
+	local node = firstclipnode(model)
+	while node.plane do
+		local plane = node.plane
+		local n = plane.normal
+		local d = if plane.type < 3 then p[plane.type + 1] else R(R(R(p[1] * n[1]) + R(p[2] * n[2])) + R(p[3] * n[3]))
+		node = node.children[if d < plane.dist then 2 else 1]
+	end
+	return node
+end
+model_brush.Mod_Q1BSP_PointInLeaf = Mod_Q1BSP_PointInLeaf
+
 -- port: model_brush.c Mod_Q1BSP_FindBoxClusters L180-244 @xonotic-v0.8.6 (the #if 1 branch; clusterlist: C element
 -- i at [i + 1])
 local function Mod_Q1BSP_FindBoxClusters(
@@ -4064,8 +4083,9 @@ local function Mod_Q3BSP_Load(mod: dp_model_t, data: string)
 	mod.brush.BoxTouchingPVS = Mod_Q1BSP_BoxTouchingPVS
 	-- mod->brush.BoxTouchingLeafPVS, BoxTouchingVisibleLeafs: NOT YET PORTED (nil)
 	mod.brush.FindBoxClusters = Mod_Q1BSP_FindBoxClusters
-	-- mod->brush.LightPoint, FindNonSolidLocation, PointInLeaf, mod->Draw ... DrawLight (function pointers):
+	-- mod->brush.LightPoint, FindNonSolidLocation, mod->Draw ... DrawLight (function pointers):
 	-- NOT YET PORTED (nil)
+	mod.brush.PointInLeaf = Mod_Q1BSP_PointInLeaf
 	mod.brush.SuperContentsFromNativeContents = Mod_Q3BSP_SuperContentsFromNativeContents
 	mod.brush.NativeContentsFromSuperContents = Mod_Q3BSP_NativeContentsFromSuperContents
 

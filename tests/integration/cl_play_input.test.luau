@@ -120,6 +120,23 @@ return function(ctx: t.Ctx)
 		end
 		snd_main.backend = sndbackend
 	end
+	-- M5-PARTICLES: engine/cl_particles.luau with a recording particle backend (counts what would be drawn)
+	local cl_particles = require("../../engine/cl_particles")
+	local savedpbackend = cl_particles.backend
+	local pstat = { frames = 0, quads = 0, peakqueued = 0 }
+	local pquad = cl_particles.newQuad()
+	cl_particles.backend = {
+		DrawFrame = function(dl: any)
+			pstat.frames += 1
+			for k = 1, dl.n do
+				if dl.kind[k] == cl_particles.KIND_PARTICLE then
+					cl_particles.ParticleQuad(client.cl.particles[dl.index[k]], pquad)
+					pstat.quads += 1
+				end
+			end
+			pstat.peakqueued = math.max(pstat.peakqueued, dl.n)
+		end,
+	}
 	host.Host_Init_Dedicated({ maxclients = 8, client = true })
 	server.Clear()
 	host_cmd.sv_active = false
@@ -618,6 +635,36 @@ return function(ctx: t.Ctx)
 	)
 	t.ok(ctx, fired, "the weapon fired: ammo spent or a projectile entity appeared")
 	t.ok(ctx, frameerr == nil, "no engine or QC error while firing: " .. tostring(frameerr))
+	do
+		local st = cl_particles.stats
+		local eff: { string } = {}
+		local viaeffectinfo = 0
+		for name, n in st.effects do
+			table.insert(eff, name .. " x" .. n)
+			if cl_particles.CL_ParticleEffectIndexForName(name) >= 36 then
+				viaeffectinfo += n
+			end
+		end
+		table.sort(eff)
+		print(
+			string.format(
+				"  particles after firing: %d effectinfo infos loaded; effects %s; engine peak %d particles, %d queued at most in a frame, %d quads computed in %d drawn frames; %d decal requests, %d decal splats",
+				cl_particles.numparticleeffectinfo,
+				table.concat(eff, ", "),
+				st.peak,
+				pstat.peakqueued,
+				pstat.quads,
+				pstat.frames,
+				st.decalrequests,
+				st.decalsplats
+			)
+		)
+		t.ok(
+			ctx,
+			viaeffectinfo > 0 and st.peak > 0 and pstat.quads > 0,
+			"firing spawned particles through effectinfo.txt effects and the backend got their quads"
+		)
+	end
 
 	-- jump
 	local z0 = fv("origin")[3]
@@ -850,6 +897,7 @@ return function(ctx: t.Ctx)
 		t.ok(ctx, fired, "firing the shotgun started weapons/shotgun_fire on a sound channel")
 	end
 	snd_main.backend = savedbackend
+	cl_particles.backend = savedpbackend
 
 	finish()
 end
