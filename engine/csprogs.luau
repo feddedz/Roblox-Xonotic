@@ -1544,12 +1544,7 @@ end
 function csprogs.CL_VM_ShutDown()
 	local prog = CLVM()
 	local cl = client.cl
-	local clear = (cmd :: any).Cmd_ClearCsqcFuncs
-	if clear then
-		clear()
-	else
-		notPorted("Cmd_ClearCsqcFuncs (cmd.c) in CL_VM_ShutDown")
-	end
+	cmd.Cmd_ClearCsqcFuncs()
 	--Cvar_SetValueQuick(&csqc_progcrc, -1);
 	--Cvar_SetValueQuick(&csqc_progsize, -1);
 	if not cl.csqc_loaded then

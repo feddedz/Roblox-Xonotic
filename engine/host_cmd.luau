@@ -603,9 +603,13 @@ local function Host_Map_f()
 
 	-- GAME_DELUXEQUAKE - clear warpmark (used by QC): gamemode is GAME_XONOTIC
 
-	-- cls.demonum = -1;		// stop demo loop in case this fails (client)
+	local state, client = cls_state()
+	client.cls.demonum = -1 -- stop demo loop in case this fails
 
-	-- CL_Disconnect(): returns at once on a dedicated server (cls.state == ca_dedicated)
+	-- (CL_Disconnect returns at once on a dedicated server, cls.state == ca_dedicated)
+	if state ~= client.ca_dedicated then
+		lazy("cl_main").CL_Disconnect()
+	end
 	if host_cmd.sv_active then
 		notPorted("Host_ShutdownServer (host.c L486-536) in Host_Map_f")
 	end
@@ -618,14 +622,20 @@ local function Host_Map_f()
 		svs.clients = {}
 	end
 
-	-- key_dest = key_game (client; CONFIG_MENU MR_ToggleMenu is client only)
+	-- (CONFIG_MENU MR_ToggleMenu: no menu VM)
+	-- key_dest = key_game (engine/keys.luau owns key_dest; a dedicated server has no key state to set)
+	if state ~= client.ca_dedicated then
+		(require :: any)("./keys").key_dest = 0 -- key_game
+	end
 
 	svs.serverflags = 0 -- haven't completed an episode yet
 	local cheats = cvar.Cvar_FindVar("sv_cheats")
 	host_cmd.allowcheats = cheats ~= nil and cheats.integer ~= 0
 	level = string.sub(cmd.Cmd_Argv(1), 1, 127) -- strlcpy(level, Cmd_Argv(1), sizeof(level)) (MAX_QPATH)
 	require("./sv_main").SV_SpawnServer(level) -- sv_main requires this module
-	-- if (sv.active && cls.state == ca_disconnected) CL_EstablishConnection(...): never on a dedicated server
+	if (lazy("server").sv :: any).active and client.cls.state == client.ca_disconnected then
+		lazy("cl_main").CL_EstablishConnection("local:1", -2)
+	end
 end
 
 --[[
@@ -2646,6 +2656,10 @@ host_cmd.PORTED = {
 	topcolor = Host_TopColor_f,
 	bottomcolor = Host_BottomColor_f,
 	pingplreport = Host_PingPLReport_f,
+	-- PRVM_Init's GameCommand commands (prvm_edict.c L2912-2914), registered from the same table
+	sv_cmd = lazy("prvm_edict").PRVM_GameCommand_Server_f,
+	cl_cmd = lazy("prvm_edict").PRVM_GameCommand_Client_f,
+	menu_cmd = lazy("prvm_edict").PRVM_GameCommand_Menu_f,
 } :: { [string]: () -> () }
 
 -- the client functions of client commands (name -> function; run with server.host_client set): the

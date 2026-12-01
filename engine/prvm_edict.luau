@@ -1055,6 +1055,108 @@ function prvm_edict.PRVM_ED_FindFunction(prog: Prog, name: string)
 	return nil
 end
 
+--[[
+=================
+PRVM_ProgFromString
+=================
+]]
+-- port: prvm_edict.c PRVM_ProgFromString L155-166 @xonotic-v0.8.6 (CONFIG_MENU: the menu prog is prvm_prog_list[2])
+function prvm_edict.PRVM_ProgFromString(str: string): Prog?
+	if str == "server" then
+		return cvar.prvm_prog_list[PROGINDEX.server]
+	end
+	if str == "client" then
+		return cvar.prvm_prog_list[PROGINDEX.client]
+	end
+	if str == "menu" then
+		return cvar.prvm_prog_list[PROGINDEX.menu]
+	end
+	return nil
+end
+
+--[[
+=================
+PRVM_FriendlyProgFromString
+=================
+]]
+-- port: prvm_edict.c PRVM_FriendlyProgFromString L173-187 @xonotic-v0.8.6
+-- (a nil prvm_prog_list entry is the zeroed static prvm_prog_t of C: not loaded)
+function prvm_edict.PRVM_FriendlyProgFromString(str: string): Prog?
+	local prog = prvm_edict.PRVM_ProgFromString(str)
+	if not prog and str ~= "server" and str ~= "client" and str ~= "menu" then
+		console.Con_Printf("%s: unknown program name\n", str)
+		return nil
+	end
+	if not (prog and prog.loaded) then
+		console.Con_Printf("%s: program is not loaded\n", str)
+		return nil
+	end
+	return prog
+end
+
+--[[
+=============
+PRVM_GameCommand_f
+
+Console command to send a string to QC function GameCommand of the
+indicated progs
+
+Usage:
+  sv_cmd adminmsg 3 "do not teamkill"
+  cl_cmd someclientcommand
+  menu_cmd somemenucommand
+
+All progs can support this extension; sg calls it in server QC, cg in client
+QC, mg in menu QC.
+=============
+]]
+-- engine/cmd.luau (it does not require this module, but its dependencies are resolved on first use and kept)
+local cmd_mod: any = nil
+-- port: prvm_edict.c PRVM_GameCommand L1066-1094 @xonotic-v0.8.6
+local function PRVM_GameCommand(whichprogs: string, whichcmd: string)
+	if not cmd_mod then
+		cmd_mod = (require :: any)("./cmd")
+	end
+	local prog
+	if cmd_mod.Cmd_Argc() < 1 then
+		console.Con_Printf("%s text...\n", whichcmd)
+		return
+	end
+
+	prog = prvm_edict.PRVM_FriendlyProgFromString(whichprogs)
+	if not prog then
+		return
+	end
+
+	-- PRVM_allfunction(GameCommand)
+	local _, fnum = prvm_edict.PRVM_ED_FindFunction(prog, "GameCommand")
+	if not fnum or fnum == 0 then
+		console.Con_Printf("%s program do not support GameCommand!\n", whichprogs)
+	else
+		local restorevm_tempstringsbuf_cursize
+		local s
+
+		s = cmd_mod.Cmd_Args()
+
+		restorevm_tempstringsbuf_cursize = prog.tempstringsbuf.cursize
+		buffer.writei32(prog.globals, 4 * 4, prvm_edict.PRVM_SetTempString(prog, s or "")) -- PRVM_G_INT(OFS_PARM0)
+		prvm_edict.ExecuteProgram(prog, fnum, "QC function GameCommand is missing")
+		prog.tempstringsbuf.cursize = restorevm_tempstringsbuf_cursize
+	end
+end
+-- port: prvm_edict.c PRVM_GameCommand_Server_f L1095-1098 @xonotic-v0.8.6
+function prvm_edict.PRVM_GameCommand_Server_f()
+	PRVM_GameCommand("server", "sv_cmd")
+end
+-- port: prvm_edict.c PRVM_GameCommand_Client_f L1099-1102 @xonotic-v0.8.6
+function prvm_edict.PRVM_GameCommand_Client_f()
+	PRVM_GameCommand("client", "cl_cmd")
+end
+-- port: prvm_edict.c PRVM_GameCommand_Menu_f L1103-1106 @xonotic-v0.8.6
+function prvm_edict.PRVM_GameCommand_Menu_f()
+	PRVM_GameCommand("menu", "menu_cmd")
+end
+
 -- Entity text: field/value strings, epair parsing, entity lump loading -------------------------------
 
 local ev_void, ev_entity, ev_field, ev_function, ev_pointer = 0, 4, 5, 6, 7

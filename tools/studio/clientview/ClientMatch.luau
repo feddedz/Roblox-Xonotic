@@ -8,16 +8,19 @@
 	  env = { engine = function(name) -> module, progs = <game/generated/progs>, csprogs = <game/generated/csprogs>,
 	          vfs = <engine/fs.luau Provider>, yield = function() end (Roblox: task.wait), clock = os.clock,
 	          map = "stormkeep", bots = 4, seed = 12345?, measure = false?,
-	          onHostReady = function(engine)?   -- after Host_Init_Dedicated, before CL_Init and `map`: install the
-	                                           -- backends here (platform/render's skin frame hooks and
-	                                           -- client.renderer_available must exist before CL_Init / the models)
+	          installBackends = function(engine)? -- BEFORE Host_Init_Dedicated: install platform/render and draw2d
+	                                           -- here (client.renderer_available, the skin frame hooks and the
+	                                           -- render / 2D backends must exist when Host_Init runs CL_Init)
+	          onHostReady = function(engine)?   -- after Host_Init_Dedicated, before `map` (e.g. platform/input)
+	          spectate = false?,               -- sv_spectate 1 (default 0: the local player plays)
 	          vidwidth = 1920, vidheight = 1080, -- vid.width / height (the platform's VID_Init)
 	          updateScreen = "host" | "self" }  -- "host" (default): host.c Host_Client_Frame runs CL_UpdateScreen;
 	                                           -- "self": ClientMatch.frame calls it after the host frame
 
-	Boot: Host_Init_Dedicated, the client part of Host_Init (cls.state = ca_disconnected, CL_Init: Palette_Init /
-	Render_Init / CL_Screen_Init / the hooks), map + bots (the models load with skin frames), `connect local:1`, host
-	frames until cls.signon == SIGNONS (the csprogs load, CSQC_Init and the signon run inside those frames). Possible yield points (env.yield once more than YIELD_EVERY seconds passed, only while booting):
+	Boot: the backends, Host_Init_Dedicated({ client = true }) (a listen server's Host_Init: the client part with
+	CL_Init runs before the configs), `map` + bots (Host_Map_f spawns the server, the models load with skin frames,
+	and it connects the local client itself), host frames until cls.signon == SIGNONS (the csprogs load, CSQC_Init
+	and the signon run inside those frames). Possible yield points (env.yield once more than YIELD_EVERY seconds passed, only while booting):
 	file loads, console lines, the lazy chunk loaders of both progs, builtin stubs, the skeletal pose loop of
 	model loading, and between signon frames. env.measure records the longest stretches between possible yield
 	points (ClientMatch.gaps). Frames (ClientMatch.frame) never yield.
@@ -205,22 +208,6 @@ function ClientMatch.boot(e: any)
 		end
 	end
 
-	setStatus("init engine")
-	m.fs.SetProvider(wrapProvider(e.vfs))
-	m.host.Host_Init_Dedicated({ maxclients = 8 })
-	tick("Host_Init_Dedicated done")
-	m.server.Clear()
-	m.host_cmd.sv_active = false
-	m.svvm_cmds.VM_CustomStats_Clear()
-	local svs = m.host_cmd.svs :: any
-	svs.clients = {}
-	-- vid_shared.c vid.width / height: the platform's VID_Init (the window size; ClientMatch.frame keeps it current)
-	ClientMatch.vidwidth, ClientMatch.vidheight = e.vidwidth or 1920, e.vidheight or 1080
-	setVid(m)
-	if e.onHostReady then
-		e.onHostReady(engine)
-	end
-
 	local progs, csprogs = e.progs, e.csprogs
 	local stubs, qcwarnings = ClientMatch.stubs, ClientMatch.qcwarnings
 	m.sv_main.vm_setup_opts = {
@@ -257,30 +244,46 @@ function ClientMatch.boot(e: any)
 			tick("stub", k)
 		end,
 	}
+	-- (the zeroed static of a fresh process: before Host_Init's CL_Init sets r_refdef up)
 	m.csprogs.reset_state()
 
-	-- the client part of Host_Init before the map, as a DarkPlaces listen server runs (host.c Host_Init: CL_Init,
-	-- then the `map` of the command line): cls.state leaves ca_dedicated, so with the renderer installed
-	-- (client.renderer_available) the map's models load with the loaders' client branches (skin frames).
-	-- (The configs ran in Host_Init_Dedicated, before CL_Init registered the client cvars: xonotic-client.cfg's
-	-- `cl_movement 1` is applied again, as cl_signon.test.luau does.)
-	setStatus("client init")
-	local cls, cl = m.client.cls, m.client.cl
-	cls.state = m.client.ca_disconnected
-	m.client.CL_StateChanged()
-	m.cl_main.CL_Init()
-	tick("CL_Init done")
+	-- the backends before Host_Init: its client part (CL_Init) and the configs need them (client.renderer_available,
+	-- the skin frame hooks, render.backend / gl_draw.backend); the engine offers no point between its cvar
+	-- registration and CL_Init, and the backends only need the modules (their hooks survive Host_Init's resets)
+	if e.installBackends then
+		e.installBackends(engine)
+	end
+	ClientMatch.vidwidth, ClientMatch.vidheight = e.vidwidth or 1920, e.vidheight or 1080
 	setVid(m)
-	m.cmd.Cbuf_AddText("cl_movement 1\n")
-	m.cmd.Cbuf_Execute()
 
+	-- Host_Init of a listen server (host.c L1162-1390): Host_ServerOptions leaves cls.state ca_disconnected, the
+	-- client part (Palette_Init, VID_Shared_Init, Render_Init, Key_Init, CL_Init) runs before the configs, which
+	-- then set the client cvars (xonotic-client.cfg: cl_movement 1, the bindings)
+	setStatus("init engine")
+	m.fs.SetProvider(wrapProvider(e.vfs))
+	m.host.Host_Init_Dedicated({ maxclients = 8, client = true })
+	tick("Host_Init_Dedicated done")
+	m.server.Clear()
+	m.host_cmd.sv_active = false
+	m.svvm_cmds.VM_CustomStats_Clear()
+	local svs = m.host_cmd.svs :: any
+	svs.clients = {}
+	-- vid_shared.c vid.width / height: the platform's VID_Init (the window size; ClientMatch.frame keeps it current)
+	setVid(m)
+	if e.onHostReady then
+		e.onHostReady(engine)
+	end
+
+	-- `map` of a listen server: Host_Map_f spawns the server, opens the loopback port and connects the local
+	-- client itself (CL_EstablishConnection("local:1", -2)); the models load with the client branches (skin frames)
 	local map = e.map or "stormkeep"
 	setStatus("map " .. map)
 	m.cmd.Cbuf_AddText(
 		string.format(
-			"sv_random_seed %d\nbot_join_empty 1\nbot_number %d\nskill 5\nminplayers 0\ng_dm 1\ntimelimit_override 0\nfraglimit_override 0\nmap %s\n",
+			"sv_random_seed %d\nbot_join_empty 1\nbot_number %d\nskill 5\nminplayers 0\ng_dm 1\ntimelimit_override 0\nfraglimit_override 0\nsv_spectate %d\nmap %s\n",
 			e.seed or 12345,
 			e.bots or 4,
+			if e.spectate then 1 else 0,
 			map
 		)
 	)
@@ -292,11 +295,8 @@ function ClientMatch.boot(e: any)
 		error("ClientMatch: map " .. map .. " did not start (server not active)")
 	end
 
-	-- (the loopback server port: the listen server's NetConn_OpenServerPorts opened it in SV_SpawnServer,
-	-- netconn.c L869-871, since cls.state is not ca_dedicated)
-
-	setStatus("connect local:1")
-	m.cmd.Cbuf_AddText("connect local:1\n")
+	setStatus("connecting")
+	local cls, cl = m.client.cls, m.client.cl
 	local ticrate = m.host.cv.sys_ticrate.value
 	local n = 0
 	while cls.signon < m.client.SIGNONS and n < 600 do

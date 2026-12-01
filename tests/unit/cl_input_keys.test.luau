@@ -8,7 +8,6 @@
 -- Expectations derived from cl_input.c / vid_sdl.c / vid_shared.c.
 local t = require("../_lib/t")
 local cl_input = require("../../engine/cl_input")
-local cl_main = require("../../engine/cl_main")
 local client = require("../../engine/client")
 local cmd = require("../../engine/cmd")
 local console = require("../../engine/console")
@@ -58,11 +57,11 @@ return function(ctx: t.Ctx)
 			return nil
 		end,
 	})
+	-- (a non-dedicated Host_Init: cls.state ca_disconnected, CL_Init before the configs)
 	host.Host_Init_Dedicated({ maxclients = 1, client = true })
 	local cls, cl = client.cls, client.cl
-	cls.state = client.ca_disconnected
-	client.CL_StateChanged()
-	cl_main.CL_Init()
+	t.eq(ctx, cls.state, client.ca_disconnected, "Host_ServerOptions with a client: cls.state = ca_disconnected")
+	t.ok(ctx, cvar.Cvar_FindVar("cl_movement") ~= nil, "CL_Init ran inside Host_Init (cl_movement registered)")
 	cl_input.reset_state()
 	vid_shared.reset_state()
 	local function run(text: string)

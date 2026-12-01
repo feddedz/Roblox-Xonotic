@@ -776,6 +776,11 @@ local function drawEntity(S: State, ent: any, view: any, cvars: { [string]: numb
 		drawSprite(S, key, en, ent, view, cvars, shadertime)
 		return 0
 	end
+	if mtype == "mod_null" then
+		-- model_shared.c R_Model_Null_Draw: draws nothing (models whose file is missing / empty)
+		en.mode = "null"
+		return 0
+	end
 	if mtype ~= "mod_alias" and mtype ~= "mod_brushq3" and mtype ~= "mod_brushq1" and mtype ~= "mod_brush" then
 		S.notported("drawing models of type " .. tostring(mtype))
 		return 0

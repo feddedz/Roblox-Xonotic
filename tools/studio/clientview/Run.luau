@@ -6,8 +6,10 @@
 	command bar:
 	    require(game.ReplicatedStorage.ClientView.Run).start()
 	    require(game.ReplicatedStorage.ClientView.Run).stop()
-	Options: start({ map = "stormkeep", bots = 4, camera = true, maxAnimatedVertices = math.huge }).
-	ClientMatch.luau boots (CL_Init, server, map, bots, connect local:1, signon) with yields; then every Heartbeat
+	Options: start({ map = "stormkeep", bots = 4, camera = true, maxAnimatedVertices = math.huge, input = false,
+	spectate = false }): input = true installs platform/input (keyboard / mouse play; the viewport must have focus,
+	edit-mode shortcuts may take keys); spectate = true sets sv_spectate 1 (default 0: a playing first-person view).
+	ClientMatch.luau boots (backends, Host_Init with the client, map + bots, which connects, signon) with yields; then every Heartbeat
 	runs one host frame (server + client: Host_Client_Frame's CL_UpdateScreen draws through both backends: the 3D
 	scene into Workspace.XonoticScene, the HUD (platform/render/draw2d.luau) into StarterGui.XonoticHUD.Canvas).
 	Attributes of Workspace.XonoticScene:
@@ -30,6 +32,7 @@ local conn: RBXScriptConnection? = nil
 Run.running = false
 Run.backend = nil :: any
 Run.draw2d = nil :: any
+Run.input = nil :: any
 
 local function req(inst: Instance?): any
 	return (require :: any)(inst)
@@ -39,6 +42,10 @@ function Run.stop()
 	if conn then
 		conn:Disconnect()
 		conn = nil
+	end
+	if Run.input then
+		Run.input.disconnect()
+		Run.input = nil
 	end
 	Run.running = false
 end
@@ -53,7 +60,14 @@ local function statusFolder(): Folder
 	return f :: Folder
 end
 
-function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAnimatedVertices: number? }?)
+function Run.start(opts: {
+	map: string?,
+	bots: number?,
+	camera: boolean?,
+	maxAnimatedVertices: number?,
+	input: boolean?,
+	spectate: boolean?,
+}?)
 	if Run.running then
 		return
 	end
@@ -75,6 +89,7 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 	end
 	local ClientMatch = req(root:FindFirstChild("ClientMatch"))
 	local renderModule = platform:FindFirstChild("render") :: Instance
+	local inputModule = req(platform:FindFirstChild("input"))
 	local folder = statusFolder()
 	folder:SetAttribute("Error", nil)
 	folder:SetAttribute("Status", "starting")
@@ -115,8 +130,9 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 				vidwidth = math.max(1, math.floor(vp.X)),
 				vidheight = math.max(1, math.floor(vp.Y)),
 				updateScreen = "host",
-				onHostReady = function(engine: any)
-					-- platform/render before the map loads: the model loaders get their skin frames from it
+				spectate = opts ~= nil and opts.spectate == true,
+				installBackends = function(engine: any)
+					-- platform/render and draw2d before Host_Init: its CL_Init and the model loaders use them
 					Run.backend = render.install({
 						engine = function(n: string): any
 							local okm, m = pcall(engine, n)
@@ -183,6 +199,20 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 						log = print,
 					})
 				end,
+				onHostReady = function(engine: any)
+					if opts and opts.input then
+						-- platform/input (opt-in): in Studio, UserInputService events only fire while the viewport has
+						-- focus, and in EDIT mode keyboard input may go to Studio's own shortcuts (W / E / R tools, ...);
+						-- off by default so the automated view runs untouched
+						Run.input = inputModule.install({
+							UserInputService = game:GetService("UserInputService"),
+							Enum = Enum,
+							keys = engine("keys"),
+							vid_shared = engine("vid_shared"),
+							clock = os.clock,
+						})
+					end
+				end,
 			})
 			folder:SetAttribute("BootSeconds", os.clock() - t0)
 			-- lightmaps are not drawn yet (M1-LMAP): flat light instead
@@ -207,6 +237,9 @@ function Run.start(opts: { map: string?, bots: number?, camera: boolean?, maxAni
 					local v = workspace.CurrentCamera.ViewportSize
 					ClientMatch.vidwidth = math.max(1, math.floor(v.X))
 					ClientMatch.vidheight = math.max(1, math.floor(v.Y))
+					if Run.input then
+						Run.input.step() -- key auto-repeat, mouse lock
+					end
 					ClientMatch.frame(math.min(dt, 0.1))
 				end, debug.traceback)
 				total += os.clock() - t1
