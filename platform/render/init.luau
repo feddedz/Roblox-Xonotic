@@ -34,8 +34,12 @@
 
 	VISUAL GAPS (each logs `NOT YET PORTED: <name>` once when it is reached):
 	  * lightmaps (M1-LMAP open): flat light; the hook point is in scene.buildWorld. Dynamic lights
-	    (R_RTLight_Update, r_refdef.scene.lights), model lighting (modellight ambient / diffuse / lightdir), fullbright
-	    vs lit, shadows: not drawn; Roblox lighting of the place applies instead.
+	    (R_RTLight_Update, r_refdef.scene.lights), shadows: not drawn. Models: the engine's per-entity light
+	    (cl_main.c CL_UpdateEntityShading: render_modellight_ambient / diffuse / lightdir, from R_CompleteLightPoint,
+	    which has no light grid yet) is NOT used: models are lit like the world, by the place's flat Roblox light
+	    (the harness sets Lighting.Ambient); only colormod reaches them (vertex colour). Left for when the world's
+	    light exists: modellight ambient + diffuse * the normal's angle to lightdir as vertex colour, fullbright
+	    (MATERIALFLAG_FULLBRIGHT / !RENDER_LIGHT) unlit, specular and glow (_gloss / _glow images, glowmod).
 	  * sky, fog, particles, decals, beams / polygons (vmpolygons), view blends / flashes, bloom / HDR,
 	    reflections / refraction / water shaders, cubemap reflections, glow / gloss / normal maps (the image ids are
 	    kept in the skin frames), shader stages beyond the base texture (tcMod, rgbGen, deforms, extra passes),
@@ -52,9 +56,11 @@
 	  * animated meshes: vertex positions follow the engine exactly; normals stay those of the first pose.
 	  * the viewport (r_refdef.view.x / y / width / height) and frustum_x: Roblox draws full window with its own
 	    aspect; vertical fov above 120 degrees is clamped (G-006); overlay views (isoverlay) are not drawn.
-	Measurements to make in Studio ([needs Studio]): winding (scene.FLIP_WINDING), vertex colour x texture,
-	Decal orientation on the Back face, how many animated vertices per frame are affordable (AnimatedVertices,
-	FrameMs; backend.scene.maxAnimatedVertices caps it).
+	Measured in Studio (2026-12-01): Roblox draws the counter-clockwise side of EditableMesh triangles (DarkPlaces
+	shows the clockwise side: scene.FLIP_WINDING), a MeshPart's texture is multiplied by the face's vertex colour,
+	meshes without colours use white defaults. Still to measure ([needs Studio]): Decal orientation on the Back
+	face (sprites), how many animated vertices per frame are affordable (AnimatedVertices, FrameMs;
+	backend.scene.maxAnimatedVertices caps it).
 ]]
 local coords = require("@self/coords")
 local meshdata = require("@self/meshdata")

@@ -58,9 +58,21 @@ local SPR_VP_PARALLEL_ORIENTED, SPR_LABEL, SPR_LABEL_SCALE = 4, 5, 6
 scene.STABLE_FRAMES = 10
 -- parts kept for reuse (all pools together); more are destroyed
 scene.MAX_POOLED = 512
--- Roblox's front face winding against DarkPlaces' (GL counter-clockwise; the axis map keeps winding). Set to true
--- if Studio shows the map inside out ([needs Studio]).
-scene.FLIP_WINDING = false
+--[[
+	Winding: DarkPlaces draws every model's triangles (world, brush submodels, alias / skeletal models: the same
+	surfmesh element arrays) with GL_CullFace(r_refdef.view.cullface_back) (gl_rmain.c R_DrawTextureSurfaceList /
+	R_DrawModelSurfaces, unless MATERIALFLAG_NOCULLFACE / RENDER_DOUBLESIDED), and cl_screen.c SCR_DrawScreen
+	L2117-2118 sets cullface_front = GL_BACK, cullface_back = GL_FRONT: with GL's default counter-clockwise front,
+	DarkPlaces culls the counter-clockwise triangles, i.e. its visible faces are CLOCKWISE on screen (Quake winding;
+	its view / projection matrices are proper rotations, gl_backend.c R_Viewport_InitPerspective). Roblox draws the
+	counter-clockwise side (measured in Studio 2026-12-01: a quad wound counter-clockwise toward the camera is
+	visible, the clockwise one is culled). The axis map of coords.luau keeps winding, so every mesh built here
+	reverses each triangle: one rule for all models, as DarkPlaces has one cull rule. (Before this, the floor under
+	the player vanished, ceilings showed their undersides and models were drawn from inside: dark.)
+	Two-sided surfaces stay DoubleSided only where C disables culling (MATERIALFLAG_NOCULLFACE, RENDER_DOUBLESIDED;
+	particles: GL_CullFace(GL_NONE) in platform/render/particles.luau).
+]]
+scene.FLIP_WINDING = true
 
 -- gl_rmain.c R_View_UpdateEntityVisible: the RENDER_* flags that hide an entity (r_refdef.envmap and
 -- r_fb.water.* are false: no envmaps or water rendering here)
@@ -523,7 +535,13 @@ local function setColor(S: State, e: Ent, col: { number })
 	for _, p in e.pieces do
 		local c = p.content
 		if c and c.em and c.cid then
-			-- vertex colours are 0..1: colormod above 1 (overbright) is clamped (gap)
+			-- cl_main.c CL_UpdateEntityShading_Entity multiplies the entity's light (fullbright, model light
+			-- ambient / diffuse, lightmap terms) by colormod, so a negative colormod (Xonotic's item / powerup
+			-- '-1 -1 -1') makes the lit texture term black in DarkPlaces too; what DarkPlaces still adds on top
+			-- (render_modellight_specular is NOT colormod-scaled, render_glowmod * the _glow image) is not drawn here
+			-- (gap). Vertex colours are 0..1: colormod above 1 (overbright) is clamped (gap). Measured in Studio:
+			-- a MeshPart's TextureID is multiplied by the face's vertex colour (0,0,0 renders black), and a mesh
+			-- without AddColor / SetFaceColors uses white default vertex colours.
 			c.em:SetColor(
 				c.cid,
 				R.Color3.new(math.clamp(col[1], 0, 1), math.clamp(col[2], 0, 1), math.clamp(col[3], 0, 1))
@@ -892,7 +910,7 @@ function scene.buildWorld(S: State, worldmodel: any)
 				end
 			end
 		end
-		S.root:SetAttribute("Status", string.format("building the world: %d / %d textures", done, #batches))
+		S.root:SetAttribute("WorldStatus", string.format("building the world: %d / %d textures", done, #batches))
 		if yield then
 			yield()
 		end

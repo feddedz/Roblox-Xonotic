@@ -57,12 +57,27 @@ end
 
 -- the platform's device functions (see the header)
 vid_shared.backend = {} :: { [string]: any }
+-- With no input backend installed the calls below stand for a pointer device that exists but never moves: the
+-- cursor stays where the last SDL_WarpMouseInWindow put it, relative motion is 0, relative mode is refused
+-- (SDL_SetRelativeMouseMode != 0). Without this IN_Move's stick path (x - win_half_width after the warp) would
+-- read the cursor at (0, 0) every frame = a constant drag towards the top left corner.
+local nodevice_x, nodevice_y = 0, 0
 local function dev(name: string, ...: any): ...any
 	local f = vid_shared.backend[name]
 	if f then
 		return f(...)
 	end
 	notPorted("vid_shared.backend." .. name .. " (vid_sdl.c SDL input)")
+	if name == "WarpMouseInWindow" then
+		nodevice_x, nodevice_y = ...
+		return nil
+	elseif name == "GetMouseState" then
+		return nodevice_x, nodevice_y
+	elseif name == "GetRelativeMouseState" then
+		return 0, 0
+	elseif name == "SetRelativeMouseMode" then
+		return false
+	end
 	return nil
 end
 
@@ -999,6 +1014,7 @@ end
 -- the zeroed statics of a fresh process (tests)
 function vid_shared.reset_state()
 	vid_usingmouse, vid_usingmouse_relativeworks, vid_usinghidecursor = false, false, false
+	nodevice_x, nodevice_y = 0, 0
 	old_x, old_y, stuck = 0, 0, 0
 	oldkeydest, oldshowkeyboard = key_game, false
 	vid_shared.vid_joystate = newjoystate()
