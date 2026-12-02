@@ -576,3 +576,30 @@ tests/integration/cl_signon.test.luau.
 - The play test's predicted-vs-server comparison is about one frame of travel off while moving (measurement
   window, not physics): the bit-exact proof is clmove_ref. C quirks kept (water jump can never trigger with
   a zero hit mask; Unstick always uses the crouch box; ...): listed in the code comments.
+---
+
+# Part 13 — first run of the client view in real Studio (2026-12-01)
+
+## Done
+- The owner signed in to Studio; `work/studio/clientview.rbxl` opened as a local file (edit mode),
+  `require(game.ReplicatedStorage.ClientView.Run).start()`. Numbers and findings: G-069.
+- **Bug 1 (engine, fixed by Quartz):** the view pitched to -90 and the yaw span. With no input backend
+  vid_sdl's IN_Move stick path read the cursor at (0, 0) every frame (x - win_half_width = -50): found by
+  trapping writes to cl.viewangles (cl_input CL_Input L1015-1017). vid_shared now stands for a pointer that
+  never moves when the backend has no mouse functions.
+- **Bug 2 (backend, fixed by Helper B with Studio access):** every mesh was wound the wrong way for Roblox:
+  invisible floors, visible undersides, and models seen from the inside (black). `scene.FLIP_WINDING = true`
+  with the C citation; DoubleSided only where C disables culling.
+- Not bugs: the red tint and low camera of a dead player are the client QC's own death overlay
+  (gfx/blood full screen) and death view; g_strength's black look comes from its QC colormod (-1 -1 -1), as in C
+  (DarkPlaces adds specular / glow on top, which is not drawn yet).
+- Screenshots: work/studio/clientview_first.jpg (before), clientview_fixed.jpg, clientview_player_model.jpg,
+  clientview_dead_fixed.jpg.
+
+## Problems / left open
+- MeshRebuilds is high (315 in 360 frames): animated entities flip between private and pose meshes.
+- No model light / glow / specular, no lightmaps, sprite decal facing unverified, 23 skins without an image
+  (embedded MDL / SPR pixels, particles/nexbeam), thin white lines in fights (tracer particles?), additive
+  blending, view-model depth range. HUD text is still the stand-in font.
+- Host frame 46-175 ms on the owner's laptop (memory nearly full): performance work needed.
+- Not yet done in Studio: playing with real keyboard / mouse (`start({ input = true })`), hearing the sound.

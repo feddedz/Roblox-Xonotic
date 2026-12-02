@@ -143,7 +143,9 @@ function fake.new(): any
 	-- EditableMesh
 	local function newMesh(): any
 		counts.meshes += 1
-		local m: any = { positions = {}, nv = 0, nf = 0, colors = {} }
+		-- (Studio, 2026-12-01: vertices without AddColor have white default colours; the texture is multiplied by
+		-- the vertex colour; the counter-clockwise side of a triangle is drawn)
+		local m: any = { positions = {}, nv = 0, nf = 0, colors = {}, tris = {} }
 		function m.AddVertex(self: any, p: any): number
 			self.nv += 1
 			self.positions[self.nv] = p
@@ -165,6 +167,7 @@ function fake.new(): any
 		function m.AddTriangle(self: any, a: number, b: number, c: number): number
 			assert(a >= 1 and a <= self.nv and b >= 1 and b <= self.nv and c >= 1 and c <= self.nv, "bad vertex id")
 			self.nf += 1
+			table.insert(self.tris, { a, b, c })
 			return self.nf
 		end
 		function m.SetFaceUVs(_self: any, _f: number, _ids: any) end

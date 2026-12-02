@@ -380,6 +380,23 @@ local function testModels(ctx: t.Ctx)
 					),
 				"entity offset follows the matrix"
 			)
+			-- winding: every triangle reversed against DarkPlaces' element order (scene.FLIP_WINDING: DarkPlaces shows
+			-- the clockwise side, cl_screen.c cullface_back = GL_FRONT; Roblox the counter-clockwise one)
+			do
+				local piece = scene.entityRecord(sc, e1).pieces[1]
+				local c = piece.content
+				local ch = piece.chunk
+				local tri = c.em.tris[1]
+				local x, y, z = ch.tris[1], ch.tris[2], ch.tris[3]
+				t.ok(
+					ctx,
+					scene.FLIP_WINDING
+						and tri[1] == c.vids[ch.map[x]]
+						and tri[2] == c.vids[ch.map[z]]
+						and tri[3] == c.vids[ch.map[y]],
+					"triangles are reversed against the element order"
+				)
+			end
 			backend.R_RenderView(refdef({}))
 			t.eq(ctx, sc.counters.Entities, 0, "entities left the scene")
 			t.eq(ctx, sc.counters.PooledParts, 2 * nchunks(static), "their parts went to the pool")
