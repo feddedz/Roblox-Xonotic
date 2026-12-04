@@ -1,4 +1,5 @@
 # Session log index (newest first)
+2026-12-03 Claude-Quartz STUDIO-PLAY — PLAY.md (how to run the game in Studio), sound + input run in Studio (46 voices), Play-button place built but out of memory on the owner's laptop → docs/log/2026-11-27-Claude-Quartz.md
 2026-12-01 Claude-Quartz STUDIO-CLIENTVIEW — first run of the ported client in real Roblox Studio (first-person view on stormkeep with HUD, weapon, bots); fixed: triangle winding for Roblox, the no-device mouse drag in vid_shared; G-069 → docs/log/2026-11-27-Claude-Quartz.md
 2026-12-01 Claude-Quartz M5-PREDICT + M1-TEX-ALPHA upload — client movement prediction (cl_input.c CL_ClientMovement_*) identical to C bit for bit (13,040 steps); merged-alpha base set uploaded with the owner's yes: 1,470 uploads, 1,469 Approved, 1 Rejected (empty image; G-068) → docs/log/2026-11-27-Claude-Quartz.md
 2026-12-01 Claude-Quartz M1-TEX-ALPHA — merged RGBA images for the 3,681 jpg + _alpha.jpg pairs built as image.c merges them (2,989 uploads after dedupe, 766.5 MB), review sheets, manifest, upload dry run, runtime lookup; NOTHING uploaded, waits for the owner → docs/log/2026-11-27-Claude-Quartz.md

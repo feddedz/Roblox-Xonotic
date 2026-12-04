@@ -1,0 +1,82 @@
+{
+    "name":  "XonoticPlay",
+    "globIgnorePaths":  [
+                            "game/generated/fonts/*.json",
+                            "**/.gitkeep"
+                        ],
+    "tree":  {
+                 "$className":  "DataModel",
+                 "Workspace":  {
+                                   "$className":  "Workspace"
+                               },
+                 "ReplicatedStorage":  {
+                                           "Xonotic":  {
+                                                           "$className":  "Folder",
+                                                           "engine":  {
+                                                                          "$path":  "engine"
+                                                                      },
+                                                           "platform":  {
+                                                                            "$className":  "Folder",
+                                                                            "render":  {
+                                                                                           "$path":  "platform/render"
+                                                                                       },
+                                                                            "input":  {
+                                                                                          "$path":  "platform/input"
+                                                                                      },
+                                                                            "sound":  {
+                                                                                          "$path":  "platform/sound"
+                                                                                      }
+                                                                        },
+                                                           "game":  {
+                                                                        "$className":  "Folder",
+                                                                        "fonts":  {
+                                                                                      "$path":  "game/generated/fonts"
+                                                                                  },
+                                                                        "picsizes":  {
+                                                                                         "$path":  "game/generated/picsizes"
+                                                                                     },
+                                                                        "soundinfo":  {
+                                                                                          "$path":  "game/generated/soundinfo"
+                                                                                      }
+                                                                    }
+                                                       },
+                                           "ClientView":  {
+                                                              "$path":  "tools/studio/clientview"
+                                                          },
+                                           "XonoticGame":  {
+                                                               "$className":  "Folder",
+                                                               "progs":  {
+                                                                             "$path":  "game/generated/progs"
+                                                                         },
+                                                               "csprogs":  {
+                                                                               "$path":  "game/generated/csprogs"
+                                                                           },
+                                                               "vfs":  {
+                                                                           "$path":  "game/generated/vfs"
+                                                                       }
+                                                           }
+                                       },
+                 "ServerScriptService":  {
+                                             "$className":  "ServerScriptService"
+                                         },
+                 "StarterPlayer":  {
+                                       "$className":  "StarterPlayer",
+                                       "StarterPlayerScripts":  {
+                                                                    "$className":  "StarterPlayerScripts",
+                                                                    "XonoticPlay":  {
+                                                                                        "$path":  "tools/studio/play/XonoticPlay.client.luau"
+                                                                                    }
+                                                                }
+                                   },
+                 "Lighting":  {
+                                  "$properties":  {
+                                                      "Technology":  "Future"
+                                                  }
+                              },
+                 "Players":  {
+                                 "$properties":  {
+                                                     "CharacterAutoLoads":  false
+                                                 }
+                             }
+             }
+}

@@ -45,8 +45,10 @@ Every section except §MAP and §DIFFS stays under ~60 lines; detail lives in `d
   each client frame builds the scene (r_refdef) and the HUD's 2D calls; platform/render draws world + models +
   camera + 2D in Roblox (tools/studio/clientview). 2026-12-01: input, sound, particles, prediction done; the client
   view RAN IN REAL STUDIO (G-069: first-person view with HUD, weapon, bots; screenshots work/studio/clientview_*.jpg).
-  Next: play it with real input + hear the sound in Studio, MeshRebuilds tuning, lightmaps / model light, Play mode
-  through platform/net, the menu VM.
+  2026-12-02: run with sound + input on (46 Audio API voices, 36 playing; input backend installed; not yet confirmed by a person). **How to run it: PLAY.md.**
+  2026-12-03: Play-button place (studio-play.project.json, everything on the client) stops with "not enough memory" on the owner's 7.7 GB laptop.
+  Next, in this order: memory (do not keep the game files as base64 modules; release after load), MeshRebuilds tuning, lightmaps / model light,
+  fonts (Q-015), the full client over platform/net, the menu VM. Owner is short on tokens: keep rounds small.
 - **M2-RUNNER done** (stormkeep entities load, first StartFrame spawns them; world builtins wait on M3).
   ~170 builtins ported; server state (engine/server.luau), SZ/MSG writes, mathlib bit-exact.
 - **M2-AOT-SHIP (claimed, Claude-Anvil):** lazy chunk loading + background preload; Q-014 (startup 17.7 s).

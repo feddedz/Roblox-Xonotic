@@ -603,3 +603,18 @@ tests/integration/cl_signon.test.luau.
   blending, view-model depth range. HUD text is still the stand-in font.
 - Host frame 46-175 ms on the owner's laptop (memory nearly full): performance work needed.
 - Not yet done in Studio: playing with real keyboard / mouse (`start({ input = true })`), hearing the sound.
+---
+
+# Part 14 — sound + input in Studio, Play button attempt, PLAY.md (2026-12-02 / 03)
+
+- 2026-12-02, clientview with `start({ input = true })` in real Studio: boot 93 s, no error, platform/sound
+  created 46 Audio API voices (36 playing, 45 ready), platform/input installed its mouse backend, view angles
+  stable (the vid_shared fix). The owner had to leave before trying the keys: input in edit mode is still
+  unconfirmed by a person.
+- 2026-12-03, `studio-play.project.json` + tools/studio/play/XonoticPlay.client.luau: the same rig started by
+  the Play button, all on the client (game data under ReplicatedStorage, HUD in PlayerGui). Result on the
+  owner's laptop: `not enough memory` in Mod_Skeletal_AnimateVertices while the server QC precaches models
+  (Play mode holds the data on the server and the client side). Kept as is; needs the memory work.
+- PLAY.md at the repo root: the working way to run it (build, open, one command-bar line) and the honest
+  list of what is missing.
+- The owner is short on tokens: stop here. Suggested order for whoever continues is in HANDOFF §STATUS.

@@ -84,7 +84,11 @@ function Run.start(opts: {
 	local xonotic = ReplicatedStorage:FindFirstChild("Xonotic") :: Instance
 	local engineFolder = xonotic:FindFirstChild("engine") :: Instance
 	local platform = xonotic:FindFirstChild("platform") :: Instance
-	local gamedata = ServerStorage:FindFirstChild("XonoticGame") :: Instance
+	-- game data: ServerStorage in the edit-mode place, ReplicatedStorage in the Play-button place
+	-- (studio-play.project.json: everything runs on the client there, so the data must replicate to it)
+	local gamedata = (
+		ReplicatedStorage:FindFirstChild("XonoticGame") or ServerStorage:FindFirstChild("XonoticGame")
+	) :: Instance
 	local function eng(name: string): any
 		local inst: Instance? = engineFolder
 		for seg in string.gmatch(name, "[^/]+") do
@@ -208,7 +212,13 @@ function Run.start(opts: {
 					}))
 					-- the 2D backend (platform/render/draw2d.luau): a full-window canvas in a ScreenGui under
 					-- StarterGui (shown in the edit-mode viewport)
-					local StarterGui = game:GetService("StarterGui")
+					-- (in a running client the gui must sit in the player's PlayerGui to be shown)
+					local localplayer = if RunService:IsRunning() and RunService:IsClient()
+						then game:GetService("Players").LocalPlayer
+						else nil
+					local StarterGui: Instance = if localplayer
+						then localplayer:WaitForChild("PlayerGui")
+						else game:GetService("StarterGui")
 					local old = StarterGui:FindFirstChild("XonoticHUD")
 					if old then
 						old:Destroy()
